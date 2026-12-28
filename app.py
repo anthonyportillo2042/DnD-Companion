@@ -1,17 +1,68 @@
 import base64
+import html
 import io
 import json
+from pathlib import Path
+
 import streamlit as st
 from PIL import Image
 from streamlit_cropper import st_cropper
 
+from database.db import (
+    initialize_database,
+    create_character,
+    get_characters,
+    get_character,
+    update_character,
+    update_character_details,
+    update_character_currency,
+    update_character_backstory,
+    update_character_notes,
+    delete_character,
+    calculate_modifier,
+    calculate_proficiency_bonus,
+    create_spell,
+    update_spell,
+    spell_exists,
+    get_spells,
+    get_character_spells,
+    add_spell_to_character,
+    update_spell_prepared,
+    remove_spell_from_character,
+    delete_spell,
+    get_default_spell_slots,
+    get_character_spell_slots,
+    set_character_spell_slots,
+    update_used_spell_slots,
+    reset_spell_slots,
+    get_spellcasting_ability,
+    update_combat_hp,
+    update_death_saves,
+    update_conditions,
+    take_long_rest,
+    take_short_rest,
+    update_character_portrait,
+    get_character_attacks,
+    create_character_attack,
+    update_character_attack,
+    delete_character_attack,
+    get_character_equipment,
+    create_character_equipment,
+    update_character_equipment,
+    delete_character_equipment,
+    get_character_treasure,
+    create_character_treasure,
+    update_character_treasure,
+    delete_character_treasure,
+)
 
-from pathlib import Path
-
+# -------------------------
+# CONSTANTS & CONFIG
+# -------------------------
 SOUNDS_DIR = Path(__file__).parent / "sounds"
 
 SPELL_SOUND_RULES = [
-    (["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor"], "fireball.mp3"),
+    (["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor"], "fire.mp3"),
     (["zap", "lightning", "shock", "thunder", "volt", "spark", "jolt"], "zap.mp3"),
     (["heal", "cure", "restore", "mending", "revive"], "heal.mp3"),
     (["ice", "frost", "cold", "freeze", "chill", "blizzard"], "ice.mp3"),
@@ -23,6 +74,552 @@ MIME_TYPES = {
     ".wav": "audio/wav",
     ".ogg": "audio/ogg",
 }
+
+ELEMENT_RULES = [
+    ("necrotic", ["necrotic", "shadow", "death", "blight", "curse", "wither", "soul", "chill touch"]),
+    ("radiant", ["radiant", "holy", "sacred", "sun", "dawn", "smite", "divine", "starlight"]),
+    ("heal", ["heal", "cure", "restore", "mending", "revive", "regenerate"]),
+    ("acid", ["acid", "poison", "venom", "toxic", "corrosion"]),
+    ("lightning", ["zap", "lightning", "shock", "thunder", "volt", "spark", "jolt", "electric", "storm"]),
+    ("ice", ["ice", "frost", "cold", "freeze", "chill", "blizzard", "snow", "glacial", "sleet"]),
+    ("fire", ["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor", "ember", "lava", "magma"]),
+]
+
+ELEMENT_PALETTES = {
+    "fire": {
+        "border": "#ff5a00",
+        "glow1": "#ff6a00",
+        "glow2": "#ffd000",
+        "glow3": "#b81d00",
+        "ring": "rgba(255, 110, 15, 0.95)",
+        "sheen": (
+            "radial-gradient(circle at 20% 85%, #ffd24d 0 2px, transparent 3px), "
+            "radial-gradient(circle at 50% 90%, #ff7b00 0 2.5px, transparent 3.5px), "
+            "radial-gradient(circle at 80% 82%, #ffdf6e 0 2px, transparent 3px), "
+            "linear-gradient(0deg, rgba(255, 90, 0, 0.38), rgba(255, 208, 0, 0.08) 65%, transparent)"
+        ),
+        "mode": "fire",
+        "duration": "1.15s",
+    },
+    "ice": {
+        "border": "#5ce1ff",
+        "glow1": "#9ef0ff",
+        "glow2": "#38b6ff",
+        "glow3": "#1472c4",
+        "ring": "rgba(120, 228, 255, 0.95)",
+        "sheen": "linear-gradient(115deg, transparent 22%, rgba(220, 250, 255, 0.72) 48%, rgba(56, 182, 255, 0.35) 56%, transparent 78%)",
+        "mode": "ice",
+        "duration": "1.2s",
+    },
+    "lightning": {
+        "border": "#6ae7ff",
+        "glow1": "#ffffff",
+        "glow2": "#5de2ff",
+        "glow3": "#7b5cff",
+        "ring": "rgba(125, 232, 255, 0.98)",
+        "sheen": "linear-gradient(125deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, rgba(123, 92, 255, 0.45) 60%, transparent 75%)",
+        "mode": "lightning",
+        "duration": "0.95s",
+    },
+    "heal": {
+        "border": "#2ec474",
+        "glow1": "#b8ffd4",
+        "glow2": "#2ec474",
+        "glow3": "#ffe07d",
+        "ring": "rgba(70, 215, 130, 0.9)",
+        "sheen": "radial-gradient(circle at center, rgba(255, 240, 165, 0.55), rgba(46, 196, 116, 0.22) 60%, transparent 80%)",
+        "mode": "pulse",
+        "duration": "1.25s",
+    },
+    "radiant": {
+        "border": "#f5b82e",
+        "glow1": "#fff6b8",
+        "glow2": "#f5b82e",
+        "glow3": "#d48900",
+        "ring": "rgba(255, 218, 95, 0.95)",
+        "sheen": "radial-gradient(circle at center, rgba(255, 250, 200, 0.72), rgba(245, 184, 46, 0.25) 60%, transparent 82%)",
+        "mode": "pulse",
+        "duration": "1.2s",
+    },
+    "necrotic": {
+        "border": "#7a2cc2",
+        "glow1": "#c07eff",
+        "glow2": "#5b1f8a",
+        "glow3": "#1d0930",
+        "ring": "rgba(130, 58, 205, 0.92)",
+        "sheen": "radial-gradient(circle at center, rgba(185, 103, 255, 0.45), rgba(35, 12, 56, 0.42) 72%, transparent)",
+        "mode": "pulse",
+        "duration": "1.25s",
+    },
+    "acid": {
+        "border": "#58c92a",
+        "glow1": "#c9ff54",
+        "glow2": "#48c72a",
+        "glow3": "#1e6b14",
+        "ring": "rgba(115, 224, 58, 0.92)",
+        "sheen": (
+            "radial-gradient(circle at 30% 70%, rgba(201, 255, 84, 0.55) 0 4px, transparent 10px), "
+            "radial-gradient(circle at 70% 35%, rgba(110, 230, 55, 0.5) 0 5px, transparent 12px)"
+        ),
+        "mode": "pulse",
+        "duration": "1.15s",
+    },
+    "arcane": {
+        "border": "#b38a3b",
+        "glow1": "#fae29f",
+        "glow2": "#9d7eff",
+        "glow3": "#8c6122",
+        "ring": "rgba(218, 178, 92, 0.92)",
+        "sheen": "linear-gradient(115deg, transparent 25%, rgba(255, 240, 190, 0.65) 50%, rgba(157, 126, 255, 0.28) 62%, transparent 80%)",
+        "mode": "ice",
+        "duration": "1.1s",
+    },
+}
+
+SKILLS = {
+    "Acrobatics": "dexterity",
+    "Animal Handling": "wisdom",
+    "Arcana": "intelligence",
+    "Athletics": "strength",
+    "Deception": "charisma",
+    "History": "intelligence",
+    "Insight": "wisdom",
+    "Intimidation": "charisma",
+    "Investigation": "intelligence",
+    "Medicine": "wisdom",
+    "Nature": "intelligence",
+    "Perception": "wisdom",
+    "Performance": "charisma",
+    "Persuasion": "charisma",
+    "Religion": "intelligence",
+    "Sleight of Hand": "dexterity",
+    "Stealth": "dexterity",
+    "Survival": "wisdom",
+}
+
+ABILITIES = {
+    "strength": "STR",
+    "dexterity": "DEX",
+    "constitution": "CON",
+    "intelligence": "INT",
+    "wisdom": "WIS",
+    "charisma": "CHA",
+}
+
+ABILITY_FULL_NAMES = {
+    "strength": "Strength",
+    "dexterity": "Dexterity",
+    "constitution": "Constitution",
+    "intelligence": "Intelligence",
+    "wisdom": "Wisdom",
+    "charisma": "Charisma",
+}
+
+CLASSES = [
+    "Barbarian", "Bard", "Cleric", "Druid",
+    "Fighter", "Monk", "Paladin", "Ranger",
+    "Rogue", "Sorcerer", "Warlock", "Wizard",
+]
+
+SPECIES_LIST = [
+    "Dragonborn", "Dwarf", "Elf", "Gnome",
+    "Goliath", "Halfling", "Human", "Orc",
+    "Tiefling", "Other",
+]
+
+CONDITIONS = [
+    "Blinded", "Charmed", "Concentration", "Deafened",
+    "Exhaustion", "Frightened", "Grappled", "Incapacitated",
+    "Invisible", "Paralyzed", "Petrified", "Poisoned",
+    "Prone", "Restrained", "Stunned", "Unconscious",
+]
+
+CONDITIONS_URL = "https://www.dndbeyond.com/sources/dnd/basic-rules-2014/appendix-a-conditions"
+
+CONDITION_INFO = {
+    "Blinded": [
+        "Can't see; automatically fails any ability check that requires sight.",
+        "Attack rolls against the creature have advantage; the creature's attack rolls have disadvantage.",
+    ],
+    "Charmed": [
+        "Can't attack the charmer or target them with harmful abilities or magical effects.",
+        "The charmer has advantage on any ability check to interact socially with the creature.",
+    ],
+    "Concentration": [
+        "Spellcasting rule (not in Appendix A): ends if you cast another spell requiring concentration.",
+        "Taking damage requires a CON save (DC 10 or half the damage, whichever is higher).",
+        "Ends immediately if you are incapacitated or die.",
+    ],
+    "Deafened": [
+        "Can't hear; automatically fails any ability check that requires hearing.",
+    ],
+    "Exhaustion": [
+        "Lv 1: Disadvantage on ability checks.",
+        "Lv 2: Speed halved.",
+        "Lv 3: Disadvantage on attack rolls and saving throws.",
+        "Lv 4: Hit point maximum halved.",
+        "Lv 5: Speed reduced to 0.",
+        "Lv 6: Death. (Long rest with food & drink reduces by 1 level.)",
+    ],
+    "Frightened": [
+        "Disadvantage on ability checks and attack rolls while the source of fear is in line of sight.",
+        "Can't willingly move closer to the source of its fear.",
+    ],
+    "Grappled": [
+        "Speed becomes 0, and can't benefit from any bonus to speed.",
+        "Ends if the grappler is incapacitated or an effect pulls the creature out of reach.",
+    ],
+    "Incapacitated": [
+        "Can't take actions or reactions.",
+    ],
+    "Invisible": [
+        "Impossible to see without magic or a special sense; heavily obscured for hiding (still detectable by noise/tracks).",
+        "Attack rolls against the creature have disadvantage; the creature's attack rolls have advantage.",
+    ],
+    "Paralyzed": [
+        "Incapacitated (no actions/reactions) and can't move or speak.",
+        "Automatically fails STR and DEX saving throws.",
+        "Attack rolls against have advantage; hits from within 5 ft are critical hits.",
+    ],
+    "Petrified": [
+        "Turned to solid inanimate substance (10× weight; stops aging); incapacitated, can't move/speak, unaware.",
+        "Automatically fails STR and DEX saves; attack rolls against have advantage.",
+        "Resistance to all damage; immune to poison and disease (existing ones are suspended).",
+    ],
+    "Poisoned": [
+        "Disadvantage on attack rolls and ability checks.",
+    ],
+    "Prone": [
+        "Can only crawl, or spend half movement speed to stand up.",
+        "Disadvantage on attack rolls.",
+        "Attacks against have advantage if within 5 ft; otherwise disadvantage.",
+    ],
+    "Restrained": [
+        "Speed becomes 0, and can't benefit from any bonus to speed.",
+        "Attack rolls against have advantage; the creature's attack rolls have disadvantage.",
+        "Disadvantage on DEX saving throws.",
+    ],
+    "Stunned": [
+        "Incapacitated (no actions/reactions), can't move, and can speak only falteringly.",
+        "Automatically fails STR and DEX saving throws.",
+        "Attack rolls against the creature have advantage.",
+    ],
+    "Unconscious": [
+        "Incapacitated, can't move/speak, unaware; drops what it's holding and falls prone.",
+        "Automatically fails STR and DEX saving throws.",
+        "Attack rolls against have advantage; hits from within 5 ft are critical hits.",
+    ],
+}
+
+SPELL_SCHOOLS = [
+    "Abjuration", "Conjuration", "Divination",
+    "Enchantment", "Evocation", "Illusion",
+    "Necromancy", "Transmutation",
+]
+
+SPELL_RULESETS = ["2024", "2014", "Both", "Homebrew"]
+SPELL_SOURCES = ["Official", "Homebrew"]
+
+ATTACK_CATEGORIES = ["Weapon", "Wand", "Staff", "Spell Attack", "Other"]
+
+CURRENCIES = [
+    ("cp", "CP"),
+    ("sp", "SP"),
+    ("ep", "EP"),
+    ("gp", "GP"),
+    ("pp", "PP"),
+]
+
+TREASURE_CATEGORIES = [
+    "Gem / Jewel",
+    "Art Object",
+    "Heirloom / Relic",
+    "Magic Trinket",
+    "Document / Map",
+    "Other",
+]
+
+AUDIO_UNLOCK_HTML = """
+<script>
+(function() {
+    let win = window;
+    try {
+        if (window.parent && window.parent.document) {
+            win = window.parent;
+        }
+    } catch (e) {
+        win = window;
+    }
+
+    if (win.__dndSfxReady) return;
+    win.__dndSfxReady = true;
+    win.__dndLastSfxNonce = -1;
+    win.__dndAudioCache = win.__dndAudioCache || {};
+
+    function setPlaybackSession() {
+        try {
+            if (win.navigator && win.navigator.audioSession) {
+                win.navigator.audioSession.type = "playback";
+            }
+        } catch (e) {}
+    }
+
+    function getAudioCtx() {
+        const AudioCtx = win.AudioContext || win.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!win.__dndAudioCtx || win.__dndAudioCtx.state === "closed") {
+            win.__dndAudioCtx = new AudioCtx();
+        }
+        return win.__dndAudioCtx;
+    }
+
+    function getSharedAudioEl() {
+        if (!win.__dndAudioEl) {
+            const el = win.document.createElement("audio");
+            el.preload = "auto";
+            el.setAttribute("playsinline", "");
+            win.__dndAudioEl = el;
+        }
+        return win.__dndAudioEl;
+    }
+
+    // Valid 10 ms silent 8-bit PCM WAV used to unlock the fallback <audio> element on iOS
+    function makeSilentWavUrl() {
+        if (win.__dndSilentWav) return win.__dndSilentWav;
+        const sampleRate = 8000;
+        const numSamples = 80;
+        const buf = new ArrayBuffer(44 + numSamples);
+        const v = new DataView(buf);
+        const writeStr = (off, s) => {
+            for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i));
+        };
+        writeStr(0, "RIFF");
+        v.setUint32(4, 36 + numSamples, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true);
+        v.setUint16(22, 1, true);
+        v.setUint32(24, sampleRate, true);
+        v.setUint32(28, sampleRate, true);
+        v.setUint16(32, 1, true);
+        v.setUint16(34, 8, true);
+        writeStr(36, "data");
+        v.setUint32(40, numSamples, true);
+        for (let i = 0; i < numSamples; i++) v.setUint8(44 + i, 128);
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        win.__dndSilentWav = "data:audio/wav;base64," + btoa(bin);
+        return win.__dndSilentWav;
+    }
+
+    function unlockAudio() {
+        setPlaybackSession();
+
+        // 1. Unlock / resume Web Audio API (recovers from iOS "interrupted" too)
+        try {
+            const ctx = getAudioCtx();
+            if (ctx && ctx.state !== "running") {
+                ctx.resume().catch(() => {});
+                const silentBuf = ctx.createBuffer(1, 1, 22050);
+                const src = ctx.createBufferSource();
+                src.buffer = silentBuf;
+                src.connect(ctx.destination);
+                src.start(0);
+            }
+        } catch (e) {}
+
+        // 2. Unlock the shared fallback <audio> element once on a real gesture
+        if (!win.__dndAudioElUnlocked) {
+            try {
+                const el = getSharedAudioEl();
+                const wav = makeSilentWavUrl();
+                if (!el.src || el.src === wav) {
+                    if (el.src !== wav) el.src = wav;
+                    const p = el.play();
+                    if (p && typeof p.then === "function") {
+                        p.then(() => {
+                            win.__dndAudioElUnlocked = true;
+                            if (el.src === wav) {
+                                el.pause();
+                                el.currentTime = 0;
+                            }
+                        }).catch(() => {});
+                    }
+                }
+            } catch (e) {}
+        }
+    }
+
+    // Keep listening in capture phase so iOS recovers after calls or backgrounding
+    ["touchend", "mouseup", "click"].forEach((evt) => {
+        win.document.addEventListener(evt, unlockAudio, { capture: true, passive: true });
+    });
+
+    function base64ToArrayBuffer(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+
+    function playFallbackEl(b64, mime) {
+        try {
+            const el = getSharedAudioEl();
+            el.pause();
+            el.src = "data:" + mime + ";base64," + b64;
+            el.currentTime = 0;
+            el.play().catch(() => {});
+        } catch (e) {}
+    }
+
+    win.__dndPlaySound = function(cacheKey, b64, mime, nonce) {
+        if (win.__dndLastSfxNonce === nonce) return;
+        win.__dndLastSfxNonce = nonce;
+        setPlaybackSession();
+
+        const ctx = getAudioCtx();
+        if (!ctx) {
+            playFallbackEl(b64, mime);
+            return;
+        }
+
+        const startBuffer = (buffer) => {
+            try {
+                const src = ctx.createBufferSource();
+                src.buffer = buffer;
+                src.connect(ctx.destination);
+                src.start(0);
+            } catch (e) {
+                playFallbackEl(b64, mime);
+            }
+        };
+
+        const runPlay = () => {
+            if (win.__dndAudioCache[cacheKey]) {
+                startBuffer(win.__dndAudioCache[cacheKey]);
+                return;
+            }
+            const arrBuf = base64ToArrayBuffer(b64);
+            // Callback syntax keeps older iOS WebKit versions working
+            ctx.decodeAudioData(
+                arrBuf,
+                (decoded) => {
+                    win.__dndAudioCache[cacheKey] = decoded;
+                    startBuffer(decoded);
+                },
+                () => playFallbackEl(b64, mime)
+            );
+        };
+
+        if (ctx.state === "running") {
+            runPlay();
+        } else {
+            ctx.resume().then(() => {
+                if (ctx.state === "running") {
+                    runPlay();
+                } else {
+                    playFallbackEl(b64, mime);
+                }
+            }).catch(() => playFallbackEl(b64, mime));
+        }
+    };
+})();
+</script>
+"""
+
+
+# -------------------------
+# HELPERS
+# -------------------------
+def signed(val):
+    return f"+{val}" if val >= 0 else str(val)
+
+
+def build_condition_badges(active_conditions):
+    chips = []
+    for cond in active_conditions:
+        safe_cond = html.escape(str(cond))
+        bullets = CONDITION_INFO.get(cond, ["No description available."])
+        items_html = "".join(f"<li>{html.escape(line)}</li>" for line in bullets)
+        chips.append(
+            f'<span class="cond-chip">{safe_cond}'
+            f'<details class="cond-tip">'
+            f'<summary class="cond-icon" aria-label="{safe_cond} info">i</summary>'
+            f'<div class="cond-popover">'
+            f'<div class="cond-popover-inner">'
+            f'<div class="cond-popover-title">{safe_cond}</div>'
+            f'<ul class="cond-popover-list">{items_html}</ul>'
+            f'<a class="cond-src" href="{CONDITIONS_URL}" target="_blank" rel="noopener noreferrer">'
+            f'Basic Rules (2014): Appendix A</a>'
+            f'</div>'
+            f'</div>'
+            f'</details>'
+            f'</span>'
+        )
+    return "".join(chips)
+
+
+def format_languages_html(raw_text):
+    items = [
+        part.strip()
+        for chunk in str(raw_text or "").replace(";", ",").splitlines()
+        for part in chunk.split(",")
+        if part.strip()
+    ]
+    if not items:
+        return '<span class="ft-empty">None listed yet.</span>'
+    return "".join(f'<span class="lang-pill">{html.escape(item)}</span>' for item in items)
+
+
+def format_multiline_html(raw_text, empty_label="None added yet."):
+    cleaned = str(raw_text or "").strip()
+    if not cleaned:
+        return f'<div class="ft-empty">{html.escape(empty_label)}</div>'
+    safe_html = html.escape(cleaned).replace("\r\n", "\n").replace("\n", "<br>")
+    return f'<div class="ft-body">{safe_html}</div>'
+
+
+def calc_textarea_height(text, min_h=68, max_h=460, chars_per_line=58):
+    raw = str(text or "")
+    if not raw.strip():
+        return min_h
+    lines = 0
+    for line in raw.splitlines() or [""]:
+        lines += max(1, (len(line) + chars_per_line - 1) // chars_per_line)
+    # Streamlit enforces a minimum height of 68px for st.text_area
+    return max(68, min(max_h, 30 + lines * 22))
+
+
+def encode_item_image(uploaded_file, max_size=500):
+    img = Image.open(uploaded_file)
+    img.thumbnail((max_size, max_size))
+    buf = io.BytesIO()
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        img = img.convert("RGBA")
+        img.save(buf, format="PNG", optimize=True)
+        mime = "image/png"
+    else:
+        img = img.convert("RGB")
+        img.save(buf, format="JPEG", quality=85, optimize=True)
+        mime = "image/jpeg"
+    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+    return f"data:{mime};base64,{b64}"
+
+
+def build_item_detail_html(description, image_data=None, alt_text="Item image", empty_label="No extra details added yet."):
+    cleaned = str(description or "").strip()
+    img_html = (
+        f'<img class="item-thumb" src="{image_data}" alt="{html.escape(alt_text)}">'
+        if image_data else ""
+    )
+    if cleaned:
+        safe_html = html.escape(cleaned).replace("\r\n", "\n").replace("\n", "<br>")
+        desc_html = f'<div class="ft-body">{safe_html}</div>'
+    else:
+        desc_html = "" if image_data else f'<div class="ft-empty">{html.escape(empty_label)}</div>'
+    return f'<div class="item-detail">{img_html}<div class="item-desc">{desc_html}</div></div>'
 
 
 def pick_spell_sound(spell):
@@ -83,103 +680,6 @@ def save_uploaded_sound(uploaded_file):
     (SOUNDS_DIR / filename).write_bytes(uploaded_file.getvalue())
     return filename
 
-ELEMENT_RULES = [
-    ("necrotic", ["necrotic", "shadow", "death", "blight", "curse", "wither", "soul", "chill touch"]),
-    ("radiant", ["radiant", "holy", "sacred", "sun", "dawn", "smite", "divine", "starlight"]),
-    ("heal", ["heal", "cure", "restore", "mending", "revive", "regenerate"]),
-    ("acid", ["acid", "poison", "venom", "toxic", "corrosion"]),
-    ("lightning", ["zap", "lightning", "shock", "thunder", "volt", "spark", "jolt", "electric", "storm"]),
-    ("ice", ["ice", "frost", "cold", "freeze", "chill", "blizzard", "snow", "glacial", "sleet"]),
-    ("fire", ["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor", "ember", "lava", "magma"]),
-]
-
-ELEMENT_PALETTES = {
-    "fire": {
-        "border": "#ff5a00",
-        "glow1": "#ff6a00",
-        "glow2": "#ffd000",
-        "glow3": "#b81d00",
-        "ring": "rgba(255, 110, 15, 0.95)",
-        "sheen": "radial-gradient(circle at 20% 85%, #ffd24d 0 2px, transparent 3px), "
-                 "radial-gradient(circle at 50% 90%, #ff7b00 0 2.5px, transparent 3.5px), "
-                 "radial-gradient(circle at 80% 82%, #ffdf6e 0 2px, transparent 3px), "
-                 "linear-gradient(0deg, rgba(255, 90, 0, 0.38), rgba(255, 208, 0, 0.08) 65%, transparent)",
-        "mode": "fire",
-        "duration": "1.15s",
-    },
-    "ice": {
-        "border": "#5ce1ff",
-        "glow1": "#9ef0ff",
-        "glow2": "#38b6ff",
-        "glow3": "#1472c4",
-        "ring": "rgba(120, 228, 255, 0.95)",
-        "sheen": "linear-gradient(115deg, transparent 22%, rgba(220, 250, 255, 0.72) 48%, rgba(56, 182, 255, 0.35) 56%, transparent 78%)",
-        "mode": "ice",
-        "duration": "1.2s",
-    },
-    "lightning": {
-        "border": "#6ae7ff",
-        "glow1": "#ffffff",
-        "glow2": "#5de2ff",
-        "glow3": "#7b5cff",
-        "ring": "rgba(125, 232, 255, 0.98)",
-        "sheen": "linear-gradient(125deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, rgba(123, 92, 255, 0.45) 60%, transparent 75%)",
-        "mode": "lightning",
-        "duration": "0.95s",
-    },
-    "heal": {
-        "border": "#2ec474",
-        "glow1": "#b8ffd4",
-        "glow2": "#2ec474",
-        "glow3": "#ffe07d",
-        "ring": "rgba(70, 215, 130, 0.9)",
-        "sheen": "radial-gradient(circle at center, rgba(255, 240, 165, 0.55), rgba(46, 196, 116, 0.22) 60%, transparent 80%)",
-        "mode": "pulse",
-        "duration": "1.25s",
-    },
-    "radiant": {
-        "border": "#f5b82e",
-        "glow1": "#fff6b8",
-        "glow2": "#f5b82e",
-        "glow3": "#d48900",
-        "ring": "rgba(255, 218, 95, 0.95)",
-        "sheen": "radial-gradient(circle at center, rgba(255, 250, 200, 0.72), rgba(245, 184, 46, 0.25) 60%, transparent 82%)",
-        "mode": "pulse",
-        "duration": "1.2s",
-    },
-    "necrotic": {
-        "border": "#7a2cc2",
-        "glow1": "#c07eff",
-        "glow2": "#5b1f8a",
-        "glow3": "#1d0930",
-        "ring": "rgba(130, 58, 205, 0.92)",
-        "sheen": "radial-gradient(circle at center, rgba(185, 103, 255, 0.45), rgba(35, 12, 56, 0.42) 72%, transparent)",
-        "mode": "pulse",
-        "duration": "1.25s",
-    },
-    "acid": {
-        "border": "#58c92a",
-        "glow1": "#c9ff54",
-        "glow2": "#48c72a",
-        "glow3": "#1e6b14",
-        "ring": "rgba(115, 224, 58, 0.92)",
-        "sheen": "radial-gradient(circle at 30% 70%, rgba(201, 255, 84, 0.55) 0 4px, transparent 10px), "
-                 "radial-gradient(circle at 70% 35%, rgba(110, 230, 55, 0.5) 0 5px, transparent 12px)",
-        "mode": "pulse",
-        "duration": "1.15s",
-    },
-    "arcane": {
-        "border": "#b38a3b",
-        "glow1": "#fae29f",
-        "glow2": "#9d7eff",
-        "glow3": "#8c6122",
-        "ring": "rgba(218, 178, 92, 0.92)",
-        "sheen": "linear-gradient(115deg, transparent 25%, rgba(255, 240, 190, 0.65) 50%, rgba(157, 126, 255, 0.28) 62%, transparent 80%)",
-        "mode": "ice",
-        "duration": "1.1s",
-    },
-}
-
 
 def detect_spell_element(spell):
     spell_dict = dict(spell)
@@ -211,61 +711,6 @@ def trigger_spell_cast(spell, btn_key):
     queue_spell_sound(spell)
     queue_spell_fx(spell, btn_key)
 
-def handle_cast_spell(char_id, spell_dict, lvl, used_s, max_s, cast_key):
-    if lvl > 0:
-        rem_s = max_s - used_s
-        if rem_s <= 0:
-            return
-        update_used_spell_slots(char_id, lvl, used_s + 1)
-        st.session_state["success_message"] = (
-            f'Cast {spell_dict["name"]}! ({rem_s - 1}/{max_s} Lvl {lvl} slots left)'
-        )
-    else:
-        st.session_state["success_message"] = (
-            f'Cast {spell_dict["name"]}! (Cantrip — no slot used)'
-        )
-    trigger_spell_cast(spell_dict, cast_key)
-
-
-def handle_slot_change(char_id, lvl, new_used):
-    update_used_spell_slots(char_id, lvl, new_used)
-
-
-def render_pending_feedback(key_prefix):
-    if "success_message" in st.session_state:
-        st.toast(st.session_state.pop("success_message"), icon="✅")
-
-    with st.container(key=f"{key_prefix}_fx_slot"):
-        fx_slot = st.empty()
-        if "pending_fx" in st.session_state:
-            fx = st.session_state.pop("pending_fx")
-            fx_slot.markdown(
-                build_cast_fx_css(fx["btn_key"], fx["element"], fx["nonce"]),
-                unsafe_allow_html=True,
-            )
-
-    with st.container(key=f"{key_prefix}_sfx_slot"):
-        sfx_slot = st.empty()
-        if "pending_sound" in st.session_state:
-            sound_path = Path(st.session_state.pop("pending_sound"))
-            if sound_path.exists():
-                mime = MIME_TYPES.get(sound_path.suffix.lower(), "audio/mpeg")
-                b64_audio = base64.b64encode(sound_path.read_bytes()).decode("ascii")
-                nonce = st.session_state.get("sfx_nonce", 0)
-                sfx_slot.iframe(
-                    f"""
-                    <!-- sfx_nonce: {nonce} -->
-                    <script>
-                        (function() {{
-                            const audio = new Audio("data:{mime};base64,{b64_audio}");
-                            audio.currentTime = 0;
-                            audio.play().catch(() => {{}});
-                        }})();
-                    </script>
-                    """,
-                    height=1,
-                    width=1,
-                )
 
 def build_cast_fx_css(btn_key, element, nonce):
     p = ELEMENT_PALETTES.get(element, ELEMENT_PALETTES["arcane"])
@@ -355,13 +800,13 @@ def build_cast_fx_css(btn_key, element, nonce):
         f"  65%  {{ opacity: 0.45; transform: scale(1.06, 1.24); box-shadow: 0 0 0 3px {p['glow1']}, 0 0 18px {p['glow3']}; }}"
         f"  100% {{ opacity: 0; transform: scale(1.11, 1.38); box-shadow: 0 0 0 1px transparent; }}"
         f"}}"
-        f'div[class*="st-key-{btn_key}"] button {{'
+        f".st-key-{btn_key} button {{"
         f"  position: relative !important;"
         f"  overflow: visible !important;"
         f"  z-index: 3 !important;"
         f"  animation: fx_btn_{nonce} {dur} ease-out 1 !important;"
         f"}}"
-        f'div[class*="st-key-{btn_key}"] button::before {{'
+        f".st-key-{btn_key} button::before {{"
         f'  content: "";'
         f"  position: absolute;"
         f"  inset: 0;"
@@ -374,7 +819,7 @@ def build_cast_fx_css(btn_key, element, nonce):
         f"  opacity: 0;"
         f"  animation: fx_sheen_{nonce} {dur} ease-out 1;"
         f"}}"
-        f'div[class*="st-key-{btn_key}"] button::after {{'
+        f".st-key-{btn_key} button::after {{"
         f'  content: "";'
         f"  position: absolute;"
         f"  inset: -2px;"
@@ -386,110 +831,79 @@ def build_cast_fx_css(btn_key, element, nonce):
         "</style>"
     )
 
-from database.db import (
-    initialize_database,
-    create_character,
-    get_characters,
-    get_character,
-    update_character,
-    delete_character,
-    calculate_modifier,
-    calculate_proficiency_bonus,
-    create_spell,
-    update_spell,
-    spell_exists,
-    get_spells,
-    get_character_spells,
-    add_spell_to_character,
-    update_spell_prepared,
-    remove_spell_from_character,
-    delete_spell,
-    get_default_spell_slots,
-    get_character_spell_slots,
-    set_character_spell_slots,
-    update_used_spell_slots,
-    reset_spell_slots,
-    get_spellcasting_ability,
-    update_combat_hp,
-    update_death_saves,
-    update_conditions,
-    take_long_rest,
-    take_short_rest,
-    update_character_portrait,
-)
 
-SKILLS = {
-    "Acrobatics": "dexterity",
-    "Animal Handling": "wisdom",
-    "Arcana": "intelligence",
-    "Athletics": "strength",
-    "Deception": "charisma",
-    "History": "intelligence",
-    "Insight": "wisdom",
-    "Intimidation": "charisma",
-    "Investigation": "intelligence",
-    "Medicine": "wisdom",
-    "Nature": "intelligence",
-    "Perception": "wisdom",
-    "Performance": "charisma",
-    "Persuasion": "charisma",
-    "Religion": "intelligence",
-    "Sleight of Hand": "dexterity",
-    "Stealth": "dexterity",
-    "Survival": "wisdom",
-}
-
-ABILITIES = {
-    "strength": "STR",
-    "dexterity": "DEX",
-    "constitution": "CON",
-    "intelligence": "INT",
-    "wisdom": "WIS",
-    "charisma": "CHA",
-}
-
-ABILITY_FULL_NAMES = {
-    "strength": "Strength",
-    "dexterity": "Dexterity",
-    "constitution": "Constitution",
-    "intelligence": "Intelligence",
-    "wisdom": "Wisdom",
-    "charisma": "Charisma",
-}
-
-CLASSES = [
-    "Barbarian", "Bard", "Cleric", "Druid",
-    "Fighter", "Monk", "Paladin", "Ranger",
-    "Rogue", "Sorcerer", "Warlock", "Wizard",
-]
-
-SPECIES_LIST = [
-    "Dragonborn", "Dwarf", "Elf", "Gnome",
-    "Goliath", "Halfling", "Human", "Orc",
-    "Tiefling", "Other",
-]
-
-CONDITIONS = [
-    "Blinded", "Charmed", "Concentration", "Deafened",
-    "Exhaustion", "Frightened", "Grappled", "Incapacitated",
-    "Invisible", "Paralyzed", "Petrified", "Poisoned",
-    "Prone", "Restrained", "Stunned", "Unconscious",
-]
-
-SPELL_SCHOOLS = [
-    "Abjuration", "Conjuration", "Divination",
-    "Enchantment", "Evocation", "Illusion",
-    "Necromancy", "Transmutation",
-]
-
-SPELL_RULESETS = ["2024", "2014", "Both", "Homebrew"]
-SPELL_SOURCES = ["Official", "Homebrew"]
+def handle_cast_spell(char_id, spell_dict, lvl, used_s, max_s, cast_key):
+    if lvl > 0:
+        rem_s = max_s - used_s
+        if rem_s <= 0:
+            return
+        update_used_spell_slots(char_id, lvl, used_s + 1)
+        st.session_state["success_message"] = (
+            f'Cast {spell_dict["name"]}! ({rem_s - 1}/{max_s} Lvl {lvl} slots left)'
+        )
+    else:
+        st.session_state["success_message"] = (
+            f'Cast {spell_dict["name"]}! (Cantrip — no slot used)'
+        )
+    trigger_spell_cast(spell_dict, cast_key)
 
 
-def signed(val):
-    return f"+{val}" if val >= 0 else str(val)
+def handle_slot_change(char_id, lvl, new_used):
+    update_used_spell_slots(char_id, lvl, new_used)
 
 
+def render_pending_feedback(key_prefix):
+    if "success_message" in st.session_state:
+        st.toast(st.session_state.pop("success_message"))
+
+    with st.container(key=f"{key_prefix}_fx_slot"):
+        fx_slot = st.empty()
+        if "pending_fx" in st.session_state:
+            fx = st.session_state.pop("pending_fx")
+            fx_slot.markdown(
+                build_cast_fx_css(fx["btn_key"], fx["element"], fx["nonce"]),
+                unsafe_allow_html=True,
+            )
+
+    with st.container(key=f"{key_prefix}_sfx_slot"):
+        sfx_slot = st.empty()
+        if "pending_sound" in st.session_state:
+            sound_path = Path(st.session_state.pop("pending_sound"))
+            if sound_path.exists():
+                stat = sound_path.stat()
+                cache_key = f"{sound_path.name}:{stat.st_size}:{stat.st_mtime_ns}"
+                mime = MIME_TYPES.get(sound_path.suffix.lower(), "audio/mpeg")
+                b64_audio = base64.b64encode(sound_path.read_bytes()).decode("ascii")
+                nonce = st.session_state.get("sfx_nonce", 0)
+                sfx_slot.iframe(
+                    f"""
+                    <!-- sfx_nonce: {nonce} -->
+                    <script>
+                        (function() {{
+                            const key = {json.dumps(cache_key)};
+                            const b64 = {json.dumps(b64_audio)};
+                            const mime = {json.dumps(mime)};
+                            const nonce = {nonce};
+                            try {{
+                                if (window.parent && typeof window.parent.__dndPlaySound === "function") {{
+                                    window.parent.__dndPlaySound(key, b64, mime, nonce);
+                                    return;
+                                }}
+                            }} catch (e) {{}}
+                            const audio = new Audio("data:" + mime + ";base64," + b64);
+                            audio.currentTime = 0;
+                            audio.play().catch(() => {{}});
+                        }})();
+                    </script>
+                    """,
+                    height=1,
+                    width=1,
+                )
+
+
+# -------------------------
+# DIALOGS
+# -------------------------
 @st.dialog("Update Character Portrait", width="large")
 def open_portrait_dialog(char_id, current_portrait):
     uploaded = st.file_uploader(
@@ -544,12 +958,324 @@ def open_portrait_dialog(char_id, current_portrait):
             st.rerun()
 
 
+@st.dialog("Weapon / Wand / Attack", width="large")
+def open_attack_dialog(char_id, attack=None):
+    is_edit = attack is not None
+    atk_dict = dict(attack) if is_edit else {}
+    atk_id = atk_dict.get("id")
+    prefix = f"atk_dlg_{char_id}_{atk_id or 'new'}"
+    current_img = atk_dict.get("image_data")
+    current_cat = atk_dict.get("category") or "Weapon"
+
+    with st.form(f"{prefix}_form", border=False):
+        r1, r2 = st.columns([2, 1])
+        with r1:
+            a_name = st.text_input(
+                "Name",
+                value=atk_dict.get("name", ""),
+                placeholder="e.g., Longsword, Wand of Magic Missiles",
+                key=f"{prefix}_name",
+            )
+        with r2:
+            a_cat = st.selectbox(
+                "Type",
+                ATTACK_CATEGORIES,
+                index=ATTACK_CATEGORIES.index(current_cat) if current_cat in ATTACK_CATEGORIES else 0,
+                key=f"{prefix}_cat",
+            )
+
+        r3, r4 = st.columns([1, 2])
+        with r3:
+            a_bonus = st.text_input(
+                "ATK Bonus",
+                value=atk_dict.get("atk_bonus", ""),
+                placeholder="e.g., +5, DC 14 DEX, Auto",
+                key=f"{prefix}_bonus",
+            )
+        with r4:
+            a_dmg = st.text_input(
+                "Damage / Type",
+                value=atk_dict.get("damage_type", ""),
+                placeholder="e.g., 1d8+3 slashing, 1d4+1 force",
+                key=f"{prefix}_dmg",
+            )
+
+        a_desc = st.text_area(
+            "Description / Backstory / Charges (optional)",
+            value=atk_dict.get("description", ""),
+            height=calc_textarea_height(atk_dict.get("description", "")),
+            placeholder="Properties, charges, backstory, or special notes...",
+            key=f"{prefix}_desc",
+        )
+
+        if current_img:
+            st.markdown(
+                f'<img class="item-thumb" src="{current_img}" alt="Current item image">',
+                unsafe_allow_html=True,
+            )
+            rem_img = st.checkbox("Remove current image", key=f"{prefix}_rem_img")
+        else:
+            rem_img = False
+
+        a_upload = st.file_uploader(
+            "Upload image (optional — PNG, JPG, WEBP)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"{prefix}_img",
+        )
+
+        submit_lbl = "Save Changes" if is_edit else "Add Attack / Wand"
+        if st.form_submit_button(submit_lbl, type="primary", use_container_width=True):
+            clean_name = a_name.strip()
+            if not clean_name:
+                st.error("Please enter a name.")
+            else:
+                payload = {
+                    "name": clean_name,
+                    "category": a_cat,
+                    "atk_bonus": a_bonus,
+                    "damage_type": a_dmg,
+                    "description": a_desc,
+                }
+                if a_upload is not None:
+                    payload["image_data"] = encode_item_image(a_upload)
+                elif rem_img:
+                    payload["image_data"] = None
+                elif not is_edit:
+                    payload["image_data"] = None
+
+                if is_edit:
+                    update_character_attack(atk_id, payload)
+                    st.session_state["success_message"] = f'Updated "{clean_name}".'
+                else:
+                    create_character_attack(char_id, payload)
+                    st.session_state["success_message"] = f'Added "{clean_name}".'
+                st.rerun()
+
+    if is_edit:
+        st.divider()
+        confirm_del = st.checkbox(
+            f'Confirm delete "{atk_dict["name"]}"',
+            key=f"{prefix}_cdel",
+        )
+        if st.button(
+            "Delete Entry",
+            key=f"{prefix}_del",
+            disabled=not confirm_del,
+            use_container_width=True,
+        ):
+            delete_character_attack(atk_id)
+            st.session_state["success_message"] = f'Deleted "{atk_dict["name"]}".'
+            st.rerun()
+
+
+@st.dialog("Equipment Item", width="large")
+def open_equipment_dialog(char_id, item=None):
+    is_edit = item is not None
+    item_dict = dict(item) if is_edit else {}
+    item_id = item_dict.get("id")
+    prefix = f"eq_dlg_{char_id}_{item_id or 'new'}"
+    current_img = item_dict.get("image_data")
+
+    with st.form(f"{prefix}_form", border=False):
+        r1, r2 = st.columns([3, 1])
+        with r1:
+            e_name = st.text_input(
+                "Item Name",
+                value=item_dict.get("name", ""),
+                placeholder="e.g., Rope (50 ft), Healing Potion, Silver Locket",
+                key=f"{prefix}_name",
+            )
+        with r2:
+            e_qty = st.number_input(
+                "Qty",
+                min_value=1,
+                max_value=9999,
+                value=int(item_dict.get("quantity") or 1),
+                key=f"{prefix}_qty",
+            )
+
+        e_desc = st.text_area(
+            "Description / Notes (optional)",
+            value=item_dict.get("description", ""),
+            height=calc_textarea_height(item_dict.get("description", "")),
+            placeholder="Weight, effects, where it was found, or backstory...",
+            key=f"{prefix}_desc",
+        )
+
+        if current_img:
+            st.markdown(
+                f'<img class="item-thumb" src="{current_img}" alt="Current item image">',
+                unsafe_allow_html=True,
+            )
+            rem_img = st.checkbox("Remove current image", key=f"{prefix}_rem_img")
+        else:
+            rem_img = False
+
+        e_upload = st.file_uploader(
+            "Upload image (optional — PNG, JPG, WEBP)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"{prefix}_img",
+        )
+
+        submit_lbl = "Save Changes" if is_edit else "Add Item"
+        if st.form_submit_button(submit_lbl, type="primary", use_container_width=True):
+            clean_name = e_name.strip()
+            if not clean_name:
+                st.error("Please enter an item name.")
+            else:
+                payload = {
+                    "name": clean_name,
+                    "quantity": e_qty,
+                    "description": e_desc,
+                }
+                if e_upload is not None:
+                    payload["image_data"] = encode_item_image(e_upload)
+                elif rem_img:
+                    payload["image_data"] = None
+                elif not is_edit:
+                    payload["image_data"] = None
+
+                if is_edit:
+                    update_character_equipment(item_id, payload)
+                    st.session_state["success_message"] = f'Updated "{clean_name}".'
+                else:
+                    create_character_equipment(char_id, payload)
+                    st.session_state["success_message"] = f'Added "{clean_name}".'
+                st.rerun()
+
+    if is_edit:
+        st.divider()
+        confirm_del = st.checkbox(
+            f'Confirm delete "{item_dict["name"]}"',
+            key=f"{prefix}_cdel",
+        )
+        if st.button(
+            "Delete Item",
+            key=f"{prefix}_del",
+            disabled=not confirm_del,
+            use_container_width=True,
+        ):
+            delete_character_equipment(item_id)
+            st.session_state["success_message"] = f'Deleted "{item_dict["name"]}".'
+            st.rerun()
+
+
+@st.dialog("Treasure Item", width="large")
+def open_treasure_dialog(char_id, item=None):
+    is_edit = item is not None
+    item_dict = dict(item) if is_edit else {}
+    tr_id = item_dict.get("id")
+    prefix = f"tr_dlg_{char_id}_{tr_id or 'new'}"
+    current_img = item_dict.get("image_data")
+    current_cat = item_dict.get("category") or "Gem / Jewel"
+
+    with st.form(f"{prefix}_form", border=False):
+        r1, r2 = st.columns([2, 1])
+        with r1:
+            t_title = st.text_input(
+                "Title",
+                value=item_dict.get("title", ""),
+                placeholder="e.g., Ruby Signet Ring, Jade Goblet, Royal Deed",
+                key=f"{prefix}_title",
+            )
+        with r2:
+            t_cat = st.selectbox(
+                "Category",
+                TREASURE_CATEGORIES,
+                index=TREASURE_CATEGORIES.index(current_cat) if current_cat in TREASURE_CATEGORIES else 0,
+                key=f"{prefix}_cat",
+            )
+
+        r3, r4 = st.columns([1, 2])
+        with r3:
+            t_qty = st.number_input(
+                "Qty",
+                min_value=1,
+                max_value=9999,
+                value=int(item_dict.get("quantity") or 1),
+                key=f"{prefix}_qty",
+            )
+        with r4:
+            t_val = st.text_input(
+                "Est. Value (optional)",
+                value=item_dict.get("value_text", ""),
+                placeholder="e.g., 250 gp, 50 gp each, Priceless",
+                key=f"{prefix}_val",
+            )
+
+        t_desc = st.text_area(
+            "Description / Origin / Notes (optional)",
+            value=item_dict.get("description", ""),
+            height=calc_textarea_height(item_dict.get("description", "")),
+            placeholder="Where it was found, markings, lore, or potential buyer...",
+            key=f"{prefix}_desc",
+        )
+
+        if current_img:
+            st.markdown(
+                f'<img class="item-thumb" src="{current_img}" alt="Current treasure image">',
+                unsafe_allow_html=True,
+            )
+            rem_img = st.checkbox("Remove current image", key=f"{prefix}_rem_img")
+        else:
+            rem_img = False
+
+        t_upload = st.file_uploader(
+            "Upload image (optional — PNG, JPG, WEBP)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"{prefix}_img",
+        )
+
+        submit_lbl = "Save Changes" if is_edit else "Add Treasure"
+        if st.form_submit_button(submit_lbl, type="primary", use_container_width=True):
+            clean_title = t_title.strip()
+            if not clean_title:
+                st.error("Please enter a title.")
+            else:
+                payload = {
+                    "title": clean_title,
+                    "category": t_cat,
+                    "quantity": t_qty,
+                    "value_text": t_val,
+                    "description": t_desc,
+                }
+                if t_upload is not None:
+                    payload["image_data"] = encode_item_image(t_upload)
+                elif rem_img:
+                    payload["image_data"] = None
+                elif not is_edit:
+                    payload["image_data"] = None
+
+                if is_edit:
+                    update_character_treasure(tr_id, payload)
+                    st.session_state["success_message"] = f'Updated "{clean_title}".'
+                else:
+                    create_character_treasure(char_id, payload)
+                    st.session_state["success_message"] = f'Added "{clean_title}".'
+                st.rerun()
+
+    if is_edit:
+        st.divider()
+        confirm_del = st.checkbox(
+            f'Confirm delete "{item_dict["title"]}"',
+            key=f"{prefix}_cdel",
+        )
+        if st.button(
+            "Delete Treasure",
+            key=f"{prefix}_del",
+            disabled=not confirm_del,
+            use_container_width=True,
+        ):
+            delete_character_treasure(tr_id)
+            st.session_state["success_message"] = f'Deleted "{item_dict["title"]}".'
+            st.rerun()
+
+
 # -------------------------
 # PAGE CONFIG & COMPACT CSS
 # -------------------------
 st.set_page_config(
     page_title="D&D Companion",
-    page_icon="🐉",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -586,7 +1312,7 @@ st.markdown("""
             box-shadow: none !important;
         }
 
-        /* Collapse style-only markdown blocks so they add zero flex gap at the top */
+        /* Collapse style-only markdown blocks so they add zero flex gap */
         [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:only-child) {
             position: absolute !important;
             height: 0 !important;
@@ -603,12 +1329,12 @@ st.markdown("""
             border-right: 2px solid #3a2314 !important;
         }
 
-        /* Main parchment sheet frame: uniform margins & padding on all 4 sides */
+        /* Outer parchment sheet frame (only main frame keeps a border) */
         .block-container {
             width: calc(100% - 2.5rem) !important;
             max-width: 1450px !important;
             margin: 4.25rem auto 1.25rem auto !important;
-            padding: 1.5rem !important;
+            padding: 1.2rem 1.45rem !important;
             border: 2px solid #2b180c !important;
             outline: 2px solid #2b180c !important;
             outline-offset: 5px !important;
@@ -648,12 +1374,13 @@ st.markdown("""
             padding-top: 0 !important;
         }
 
-        /* Bordered inner cards with balanced padding */
+        /* Flat sections: strip nested box borders & fills */
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background-color: rgba(255, 248, 230, 0.45) !important;
-            border: 1.5px solid #4a2e1b !important;
-            border-radius: 6px !important;
-            padding: 0.85rem 0.9rem !important;
+            background: transparent !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            padding: 0.2rem 0 0.45rem 0 !important;
         }
         [data-testid="stVerticalBlockBorderWrapper"] > div {
             padding: 0 !important;
@@ -665,133 +1392,242 @@ st.markdown("""
 
         /* Tighten vertical gaps & expanders */
         [data-testid="stVerticalBlock"] {
-            gap: 0.45rem !important;
+            gap: 0.4rem !important;
         }
         [data-testid="stExpander"] summary {
             padding-top: 0.4rem !important;
             padding-bottom: 0.4rem !important;
         }
-
-        /* Compact metrics */
         [data-testid="stMetric"] {
-            padding: 0.25rem 0.4rem !important;
+            padding: 0.2rem 0.35rem !important;
         }
         [data-testid="stMetricLabel"] {
             font-size: 0.78rem !important;
             color: #4a2e1b !important;
         }
         [data-testid="stMetricValue"] {
-            font-size: 1.35rem !important;
+            font-size: 1.3rem !important;
             color: #24160c !important;
         }
         [data-testid="stMetricDelta"] {
             font-size: 0.75rem !important;
         }
-
         hr {
             margin: 0.4rem 0 !important;
             border-color: rgba(74, 46, 27, 0.35) !important;
         }
 
+        /* Thin horizontal rules & section headings */
+        .section-rule {
+            border: none !important;
+            border-top: 1px solid rgba(74, 46, 27, 0.32) !important;
+            margin: 0.45rem 0 0.35rem 0 !important;
+        }
+        .section-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            font-family: 'Cinzel', Georgia, serif;
+            font-size: 0.88rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #2b180c;
+            border-bottom: 1.25px solid rgba(74, 46, 27, 0.42);
+            padding-bottom: 2px;
+            margin: 0 0 5px 0;
+        }
+        .section-heading.no-rule {
+            border-bottom: none !important;
+            padding-bottom: 0 !important;
+            margin-bottom: 0 !important;
+        }
+        .section-hint {
+            font-family: Georgia, serif;
+            font-size: 0.68rem;
+            font-weight: 400;
+            font-style: italic;
+            letter-spacing: 0;
+            text-transform: none;
+            color: rgba(74, 46, 27, 0.72);
+        }
+
+        /* Column dividers: vertical on wide screens */
+        @media (min-width: 641px) {
+            .st-key-cs_col_left,
+            .st-key-cs_col_mid,
+            .st-key-sb_slots_col {
+                border-right: 1px solid rgba(74, 46, 27, 0.25) !important;
+                padding-right: 0.9rem !important;
+            }
+        }
+
         /* Character & Spellbook header typography */
         .char-title, .sb-title {
             font-family: 'Cinzel', Georgia, serif;
-            font-size: 1.55rem;
+            font-size: 1.45rem;
             font-weight: 700;
             color: #2b180c;
             line-height: 1.15;
             margin: 0;
         }
         .char-subtitle, .sb-subtitle {
-            font-size: 0.88rem;
+            font-size: 0.84rem;
             color: #5c3820;
-            margin-top: 2px;
+            margin-top: 1px;
         }
 
-        /* Compact skill/save rows */
-        .sheet-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 2px 6px;
-            border-bottom: 1px solid rgba(74, 46, 27, 0.22);
-            font-size: 0.88rem;
-            line-height: 1.45;
-            color: #24160c;
+        /* Header combat stats: 1 row of 6 (or 5) wide, 2 rows of 3 narrow, unboxed */
+        .stat-grid,
+        .spell-stat-grid {
+            display: grid;
+            gap: 0;
+            border-top: 1px solid rgba(74, 46, 27, 0.3);
+            border-bottom: 1px solid rgba(74, 46, 27, 0.3);
+            padding: 3px 0;
         }
-        .sheet-row:last-child {
-            border-bottom: none;
+        .stat-grid-6 {
+            grid-template-columns: repeat(6, minmax(0, 1fr));
         }
-        .sheet-badge {
+        .stat-grid-5 {
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+        }
+        .spell-stat-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            margin-top: 4px;
+        }
+        .stat-box {
+            padding: 2px 4px;
+            border: none;
+            border-right: 1px solid rgba(74, 46, 27, 0.22);
+            background: transparent;
+            border-radius: 0;
+            text-align: center;
+            min-width: 0;
+        }
+        .stat-box:last-child {
+            border-right: none;
+        }
+        .stat-label {
+            font-size: 0.68rem;
+            color: #5c3820;
+            white-space: nowrap;
+        }
+        .stat-val {
+            font-size: 1.12rem;
             font-weight: 700;
-            font-family: monospace;
-            font-size: 0.92rem;
-            color: #2b180c;
-        }
-        .sheet-sub {
-            opacity: 0.65;
-            font-size: 0.74rem;
-            margin-left: 4px;
+            color: #24160c;
+            line-height: 1.15;
         }
 
-        /* Ability score boxes */
+        /* Ability scores: unboxed grid separated by thin rules (3x2 wide, 1x6 narrow) */
+        .ability-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0;
+            border-bottom: 1px solid rgba(74, 46, 27, 0.28);
+            padding: 2px 0;
+        }
         .ability-card {
             text-align: center;
-            border: 1.5px solid #4a2e1b;
-            background: rgba(255, 250, 236, 0.55);
-            border-radius: 6px;
-            padding: 6px 4px;
+            background: transparent;
+            border: none;
+            border-right: 1px solid rgba(74, 46, 27, 0.2);
+            border-radius: 0;
+            padding: 4px 2px;
             color: #24160c;
         }
+        .ability-card:nth-child(3n) {
+            border-right: none;
+        }
+        .ability-card:nth-child(-n+3) {
+            border-bottom: 1px solid rgba(74, 46, 27, 0.18);
+        }
         .ability-label {
-            font-size: 0.72rem;
+            font-size: 0.68rem;
             font-weight: 700;
             letter-spacing: 0.06em;
             color: #5c3820;
         }
         .ability-mod {
-            font-size: 1.35rem;
+            font-size: 1.25rem;
             font-weight: 800;
-            line-height: 1.15;
+            line-height: 1.1;
             color: #24160c;
         }
         .ability-score {
-            font-size: 0.78rem;
-            opacity: 0.75;
-        }
-
-        /* Responsive Top Stats Grid (6 across on PC, 3x2 on mobile) */
-        .stat-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
-            gap: 8px;
-        }
-        .spell-stat-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 6px;
-            margin-top: 6px;
-        }
-        .stat-box {
-            padding: 5px 8px;
-            border: 1px solid rgba(74, 46, 27, 0.25);
-            background: rgba(255, 250, 236, 0.45);
-            border-radius: 6px;
-            text-align: center;
-        }
-        .stat-label {
             font-size: 0.74rem;
-            color: #4a2e1b;
-            white-space: nowrap;
-        }
-        .stat-val {
-            font-size: 1.25rem;
-            font-weight: 700;
-            color: #24160c;
-            line-height: 1.2;
+            opacity: 0.72;
         }
 
-        /* Spellbook compact slot row text */
+        /* Skills 2-column grid (9 rows each on both PC and mobile) */
+        .skills-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0;
+        }
+        .skills-col {
+            min-width: 0;
+        }
+        .skills-col:first-child {
+            padding-right: 9px;
+            border-right: 1px solid rgba(74, 46, 27, 0.22);
+        }
+        .skills-col:last-child {
+            padding-left: 9px;
+        }
+
+        /* Compact skill & saving throw rows (no dots, highlighted proficiencies) */
+        .sheet-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 6px 2px 5px;
+            border-bottom: 1px solid rgba(74, 46, 27, 0.16);
+            border-left: 2.5px solid transparent;
+            font-size: 0.85rem;
+            line-height: 1.38;
+            color: rgba(36, 22, 12, 0.82);
+        }
+        .sheet-row:last-child {
+            border-bottom: none;
+        }
+        .sheet-row.is-prof {
+            font-weight: 700;
+            color: #1f1108;
+            background: rgba(122, 31, 31, 0.085);
+            border-left-color: #7a1f1f;
+            border-radius: 0 3px 3px 0;
+        }
+        .sheet-label {
+            min-width: 0;
+            flex: 1;
+        }
+        .prof-star {
+            color: #7a1f1f;
+            margin-right: 3px;
+            font-size: 0.82em;
+        }
+        .sheet-badge {
+            flex-shrink: 0;
+            font-weight: 500;
+            font-family: monospace;
+            font-size: 0.88rem;
+            color: rgba(43, 24, 12, 0.82);
+        }
+        .sheet-row.is-prof .sheet-badge {
+            font-weight: 800;
+            color: #1f1108;
+        }
+        .sheet-sub {
+            opacity: 0.58;
+            font-size: 0.7rem;
+            font-weight: 400;
+            margin-left: 4px;
+        }
+
+        /* Spellbook compact slot row text & non-emoji pips */
         .slot-info {
             display: flex;
             flex-wrap: wrap;
@@ -812,16 +1648,18 @@ st.markdown("""
             font-size: 0.82rem;
         }
         .slot-pips {
-            font-size: 0.82rem;
-            letter-spacing: 0.02em;
-            line-height: 1.2;
+            font-size: 0.9rem;
+            letter-spacing: 0.08em;
+            line-height: 1.1;
         }
-
-        /* Ability Scores Grid (3x2 on PC, 6-across on mobile) */
-        .ability-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 6px;
+        .pip-full {
+            color: #7a1f1f;
+        }
+        .pip-empty {
+            color: rgba(74, 46, 27, 0.45);
+        }
+        .pip-pass {
+            color: #2b5c2b;
         }
 
         /* Prevent smushing when desktop window is halved: lock sheet width + horizontal scrollbar */
@@ -835,8 +1673,6 @@ st.markdown("""
         }
 
         /* Keep ONLY inner Character Sheet & Spellbook action rows side-by-side on mobile */
-        [data-testid="stHorizontalBlock"]:has([class*="st-key-btn_dmg_"]):not(:has([data-testid="stHorizontalBlock"])),
-        [data-testid="stHorizontalBlock"]:has([class*="st-key-sr_"]):not(:has([data-testid="stHorizontalBlock"])),
         [data-testid="stHorizontalBlock"]:has([class*="st-key-dsp_"]):not(:has([data-testid="stHorizontalBlock"])),
         [data-testid="stHorizontalBlock"]:has([class*="st-key-rm_"]):not(:has([data-testid="stHorizontalBlock"])),
         [data-testid="stHorizontalBlock"]:has([class*="st-key-unp_"]):not(:has([data-testid="stHorizontalBlock"])) {
@@ -844,14 +1680,48 @@ st.markdown("""
             flex-wrap: nowrap !important;
             gap: 6px !important;
         }
-        [data-testid="stHorizontalBlock"]:has([class*="st-key-btn_dmg_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"],
-        [data-testid="stHorizontalBlock"]:has([class*="st-key-sr_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"],
         [data-testid="stHorizontalBlock"]:has([class*="st-key-dsp_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"],
         [data-testid="stHorizontalBlock"]:has([class*="st-key-rm_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"],
         [data-testid="stHorizontalBlock"]:has([class*="st-key-unp_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"] {
             flex: 1 1 0 !important;
             width: auto !important;
             min-width: 0 !important;
+        }
+
+        /* Compact HP & Rest rows: narrow number input + buttons side-by-side on PC & mobile */
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-btn_dmg_"]):not(:has([data-testid="stHorizontalBlock"])),
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-sr_"]):not(:has([data-testid="stHorizontalBlock"])) {
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 5px !important;
+        }
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-btn_dmg_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child,
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-sr_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child {
+            flex: 0 0 56px !important;
+            width: 56px !important;
+            min-width: 56px !important;
+        }
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-btn_dmg_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:not(:first-child),
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-sr_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:not(:first-child) {
+            flex: 1 1 0 !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
+        [class*="st-key-hp_amt_"] button,
+        [class*="st-key-srh_"] button {
+            display: none !important;
+        }
+        [class*="st-key-hp_amt_"] input,
+        [class*="st-key-srh_"] input {
+            text-align: center !important;
+            padding: 0.25rem 0.25rem !important;
+        }
+        [class*="st-key-btn_dmg_"] button,
+        [class*="st-key-btn_heal_"] button,
+        [class*="st-key-btn_tmp_"] button {
+            padding: 0.25rem 0.3rem !important;
+            font-size: 0.8rem !important;
         }
 
         /* Spellbook top header row: title left, Reset Slots right on both PC and mobile */
@@ -908,93 +1778,537 @@ st.markdown("""
             min-width: 56px !important;
         }
 
-        /* Mobile-only layout tweaks: flush margins on all 4 sides */
+        /* Mobile-only layout tweaks: flush margins + horizontal dividers */
         @media (max-width: 640px) {
             .block-container {
                 width: calc(100% - 1.5rem) !important;
                 margin: 3.75rem auto 0.75rem auto !important;
-                padding: 0.95rem !important;
+                padding: 0.85rem !important;
                 outline-offset: 3px !important;
                 background-size: 28px 28px !important;
             }
-            .stat-grid {
-                grid-template-columns: repeat(3, 1fr);
-                gap: 4px;
-                margin-top: 6px;
+            .st-key-cs_col_left,
+            .st-key-cs_col_mid,
+            .st-key-sb_slots_col {
+                border-right: none !important;
+                padding-right: 0 !important;
+                border-bottom: 1px solid rgba(74, 46, 27, 0.28) !important;
+                padding-bottom: 0.6rem !important;
+                margin-bottom: 0.2rem !important;
             }
-            .spell-stat-grid {
-                gap: 4px;
+            .stat-grid-6,
+            .stat-grid-5 {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                padding: 2px 0;
                 margin-top: 4px;
             }
-            .stat-box {
-                padding: 4px 2px;
+            .stat-grid .stat-box {
+                padding: 2px 2px;
+                border-right: 1px solid rgba(74, 46, 27, 0.22);
+            }
+            .stat-grid .stat-box:nth-child(3n),
+            .stat-grid .stat-box:last-child {
+                border-right: none;
+            }
+            .stat-grid .stat-box:nth-child(-n+3) {
+                border-bottom: 1px solid rgba(74, 46, 27, 0.18);
+                padding-bottom: 3px;
+            }
+            .stat-grid .stat-box:nth-child(n+4) {
+                padding-top: 3px;
+            }
+            .spell-stat-grid {
+                margin-top: 4px;
             }
             .stat-label {
-                font-size: 0.64rem;
+                font-size: 0.62rem;
             }
             .stat-val {
-                font-size: 1rem;
+                font-size: 0.96rem;
             }
             .ability-grid {
-                grid-template-columns: repeat(6, 1fr);
-                gap: 4px;
+                grid-template-columns: repeat(6, minmax(0, 1fr));
             }
             .ability-card {
-                padding: 4px 1px;
-                margin-bottom: 0;
+                padding: 3px 1px;
+                border-bottom: none !important;
+                border-right: 1px solid rgba(74, 46, 27, 0.2);
+            }
+            .ability-card:nth-child(3n) {
+                border-right: 1px solid rgba(74, 46, 27, 0.2);
+            }
+            .ability-card:last-child {
+                border-right: none;
             }
             .ability-label {
-                font-size: 0.64rem;
+                font-size: 0.62rem;
             }
             .ability-mod {
-                font-size: 1.05rem;
+                font-size: 1.02rem;
             }
             .ability-score {
-                font-size: 0.68rem;
+                font-size: 0.66rem;
+            }
+            .skills-col:first-child {
+                padding-right: 5px;
+            }
+            .skills-col:last-child {
+                padding-left: 5px;
+            }
+            .skills-grid .sheet-row {
+                font-size: 0.72rem;
+                line-height: 1.25;
+                padding: 2px 3px 2px 4px;
+                gap: 3px;
+            }
+            .skills-grid .sheet-sub {
+                font-size: 0.58rem;
+                margin-left: 2px;
+            }
+            .skills-grid .sheet-badge {
+                font-size: 0.76rem;
             }
             .char-title, .sb-title {
-                font-size: 1.25rem !important;
+                font-size: 1.2rem !important;
                 line-height: 1.1 !important;
             }
             .char-subtitle, .sb-subtitle {
-                font-size: 0.76rem !important;
+                font-size: 0.74rem !important;
                 margin-top: 1px !important;
             }
         }
-        [data-testid="stElementContainer"]:has([data-testid="stAudio"]) {
+
+        /* Hidden SFX & FX slot containers (1x1 keeps mobile browsers executing scripts) */
+        .st-key-sfx_unlock_slot,
+        .st-key-sb_sfx_slot,
+        .st-key-app_sfx_slot,
+        .st-key-sb_fx_slot,
+        .st-key-app_fx_slot {
             position: fixed !important;
             bottom: 0 !important;
             right: 0 !important;
             width: 1px !important;
             height: 1px !important;
-            opacity: 0 !important;
-            overflow: hidden !important;
-            pointer-events: none !important;
-        }
-        div[class*="st-key-sb_sfx_slot"],
-        div[class*="st-key-app_sfx_slot"],
-        div[class*="st-key-sb_fx_slot"],
-        div[class*="st-key-app_fx_slot"] {
-            position: fixed !important;
-            bottom: 0 !important;
-            right: 0 !important;
-            width: 0 !important;
-            height: 0 !important;
             margin: 0 !important;
             padding: 0 !important;
             overflow: hidden !important;
             opacity: 0 !important;
             pointer-events: none !important;
         }
+
+        /* Stop Streamlit's negative margin from overlapping sections */
+        [data-testid="stMarkdownContainer"],
+        [data-testid="stMarkdownContainer"] p:last-child {
+            margin-bottom: 0 !important;
+        }
+        .section-heading {
+            margin-top: 4px !important;
+        }
+        /* The section rule already draws this line */
+        .stat-grid {
+            margin-top: 0 !important;
+            border-bottom: none !important;
+        }
+        /* Center the name beside the portrait */
+        .stApp [data-testid="stHorizontalBlock"]:has([class*="st-key-portrait_btn_"]):not(:has([data-testid="stHorizontalBlock"])) {
+            align-items: center !important;
+        }
+
+        /* Hit Points header + inline condition chips with hover/tap info popovers */
+        .st-key-cs_col_right [data-testid="stElementContainer"]:has(.hp-heading),
+        .st-key-cs_col_right [data-testid="stMarkdownContainer"]:has(.hp-heading) {
+            overflow: visible !important;
+            position: relative;
+            z-index: 30;
+        }
+        .section-heading.hp-heading {
+            position: relative;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 8px;
+            overflow: visible;
+        }
+        .hp-right {
+            display: inline-flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px 6px;
+            margin-left: auto;
+            font-family: Georgia, serif;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+        .hp-val {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: #24160c;
+            white-space: nowrap;
+        }
+        .cond-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 1px 3px 1px 6px;
+            border-radius: 999px;
+            background: rgba(122, 31, 31, 0.12);
+            border: 1px solid rgba(122, 31, 31, 0.38);
+            color: #7a1f1f;
+            font-size: 0.72rem;
+            font-weight: 700;
+            line-height: 1.3;
+            white-space: nowrap;
+        }
+        .cond-tip {
+            display: inline-block;
+            position: static;
+            margin: 0;
+            line-height: 1;
+        }
+        .cond-icon {
+            list-style: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #7a1f1f;
+            color: #f6e8c8;
+            font-family: Georgia, serif;
+            font-size: 0.64rem;
+            font-style: italic;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+            user-select: none;
+        }
+        .cond-icon::-webkit-details-marker {
+            display: none;
+        }
+        .cond-icon::marker {
+            content: "";
+        }
+        .cond-popover {
+            display: none;
+            position: absolute;
+            top: calc(100% - 2px);
+            right: 0;
+            width: min(300px, 100%);
+            padding-top: 8px;
+            z-index: 9999;
+            white-space: normal;
+            text-align: left;
+            font-weight: 400;
+        }
+        .cond-tip[open] .cond-popover {
+            display: block;
+        }
+        @media (hover: hover) {
+            .cond-tip:hover .cond-popover {
+                display: block;
+            }
+        }
+        .cond-popover-inner {
+            background: #f6e8c8;
+            border: 1.5px solid #4a2e1b;
+            border-radius: 6px;
+            box-shadow: 0 6px 18px rgba(36, 22, 12, 0.28);
+            padding: 7px 9px;
+            color: #24160c;
+            font-size: 0.76rem;
+            line-height: 1.35;
+        }
+        .cond-popover-title {
+            font-family: 'Cinzel', Georgia, serif;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #7a1f1f;
+            border-bottom: 1px solid rgba(74, 46, 27, 0.25);
+            padding-bottom: 2px;
+            margin-bottom: 4px;
+        }
+        .cond-popover-list {
+            margin: 0;
+            padding-left: 14px;
+        }
+        .cond-popover-list li {
+            margin: 2px 0;
+        }
+        .cond-src {
+            display: inline-block;
+            margin-top: 5px;
+            font-size: 0.68rem;
+            color: #7a1f1f;
+            text-decoration: underline;
+        }
+        @media (max-width: 640px) {
+            .cond-popover {
+                left: 0;
+                right: 0;
+                width: auto;
+            }
+        }
+
+        /* Languages, Features & Traits (flat, dynamically sized) */
+        .lang-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 6px;
+            padding: 2px 0 5px 0;
+            border-bottom: 1px solid rgba(74, 46, 27, 0.25);
+            margin-bottom: 6px;
+        }
+        .lang-heading {
+            font-family: 'Cinzel', Georgia, serif;
+            font-size: 0.84rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #2b180c;
+            margin-right: 4px;
+            white-space: nowrap;
+        }
+        .lang-pill {
+            display: inline-block;
+            padding: 1px 7px;
+            border-radius: 999px;
+            background: rgba(74, 46, 27, 0.1);
+            border: 1px solid rgba(74, 46, 27, 0.28);
+            color: #24160c;
+            font-size: 0.78rem;
+            font-weight: 600;
+            line-height: 1.35;
+        }
+        .ft-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0;
+            align-items: stretch;
+        }
+        .ft-col {
+            min-width: 0;
+        }
+        .ft-col:first-child {
+            padding-right: 12px;
+            border-right: 1px solid rgba(74, 46, 27, 0.25);
+        }
+        .ft-col:last-child {
+            padding-left: 12px;
+        }
+        .ft-body {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-size: 0.85rem;
+            line-height: 1.45;
+            color: #24160c;
+            padding: 2px 0 4px 0;
+        }
+        .ft-empty {
+            font-size: 0.8rem;
+            font-style: italic;
+            color: rgba(74, 46, 27, 0.6);
+            padding: 2px 0;
+        }
+        @media (max-width: 640px) {
+            .ft-grid {
+                grid-template-columns: 1fr;
+            }
+            .ft-col:first-child {
+                padding-right: 0;
+                padding-bottom: 8px;
+                margin-bottom: 6px;
+                border-right: none;
+                border-bottom: 1px solid rgba(74, 46, 27, 0.25);
+            }
+            .ft-col:last-child {
+                padding-left: 0;
+            }
+        }
+
+        /* Attacks, Equipment & Treasure flat parchment layout */
+        .st-key-cs_atk_col {
+            border-right: 1px solid rgba(74, 46, 27, 0.25) !important;
+            padding-right: 0.9rem !important;
+        }
+        .atk-cols-hint {
+            font-size: 0.68rem;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: rgba(74, 46, 27, 0.68);
+            margin: 0 0 4px 2px;
+        }
+        .item-stat-line {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 12px;
+            font-size: 0.8rem;
+            color: #4a2e1b;
+            border-bottom: 1px solid rgba(74, 46, 27, 0.2);
+            padding-bottom: 4px;
+            margin-bottom: 6px;
+        }
+        .item-detail {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 10px;
+            margin-bottom: 6px;
+        }
+        .item-thumb {
+            max-width: 140px;
+            max-height: 160px;
+            width: auto;
+            height: auto;
+            object-fit: cover;
+            border-radius: 4px;
+            border: 1.5px solid rgba(74, 46, 27, 0.42);
+            background: rgba(255, 248, 230, 0.6);
+        }
+        .item-desc {
+            flex: 1 1 180px;
+            min-width: 0;
+        }
+
+        /* Keep section heading + small "+ Add" button side-by-side on PC & mobile */
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_atk_btn_"]):not(:has([data-testid="stHorizontalBlock"])),
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_eq_btn_"]):not(:has([data-testid="stHorizontalBlock"])),
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_tr_btn_"]):not(:has([data-testid="stHorizontalBlock"])) {
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 8px !important;
+            border-bottom: 1.25px solid rgba(74, 46, 27, 0.42) !important;
+            padding-bottom: 3px !important;
+            margin-bottom: 5px !important;
+        }
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_atk_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child,
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_eq_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child,
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_tr_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child {
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_atk_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:last-child,
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_eq_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:last-child,
+        [data-testid="stHorizontalBlock"]:has([class*="st-key-add_tr_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:last-child {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
+
+        /* Currency column (vertical CP/SP/EP/GP/PP on PC, 5-across strip on mobile) */
+        [class*="st-key-eq_coins_"] [data-testid="stNumberInput"] {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            gap: 5px !important;
+        }
+        [class*="st-key-eq_coins_"] [data-testid="stWidgetLabel"] {
+            min-height: 0 !important;
+            margin: 0 !important;
+            flex: 0 0 26px !important;
+            width: 26px !important;
+        }
+        [class*="st-key-eq_coins_"] [data-testid="stWidgetLabel"] p {
+            font-family: 'Cinzel', Georgia, serif !important;
+            font-size: 0.72rem !important;
+            font-weight: 700 !important;
+            color: #2b180c !important;
+            margin: 0 !important;
+            white-space: nowrap !important;
+        }
+        [class*="st-key-eq_coins_"] [data-testid="stNumberInputContainer"] {
+            flex: 1 1 0 !important;
+            min-width: 0 !important;
+        }
+        [class*="st-key-eq_coins_"] [data-testid="stNumberInput"] button {
+            display: none !important;
+        }
+        [class*="st-key-eq_coins_"] [data-testid="stNumberInput"] input {
+            text-align: center !important;
+            padding: 0.2rem 0.2rem !important;
+            font-size: 0.84rem !important;
+        }
+        .st-key-cs_eq_cur_col {
+            border-right: 1px solid rgba(74, 46, 27, 0.22) !important;
+            padding-right: 0.6rem !important;
+        }
+
+        @media (max-width: 640px) {
+            .st-key-cs_atk_col {
+                border-right: none !important;
+                padding-right: 0 !important;
+                border-bottom: 1px solid rgba(74, 46, 27, 0.28) !important;
+                padding-bottom: 0.6rem !important;
+                margin-bottom: 0.25rem !important;
+            }
+            .st-key-cs_eq_cur_col {
+                border-right: none !important;
+                padding-right: 0 !important;
+                border-bottom: 1px solid rgba(74, 46, 27, 0.2) !important;
+                padding-bottom: 0.45rem !important;
+                margin-bottom: 0.2rem !important;
+            }
+            [class*="st-key-eq_coins_"][data-testid="stVerticalBlock"],
+            [class*="st-key-eq_coins_"] > [data-testid="stVerticalBlock"] {
+                display: grid !important;
+                grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+                gap: 4px !important;
+            }
+            [class*="st-key-eq_coins_"] [data-testid="stNumberInput"] {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: 2px !important;
+            }
+            [class*="st-key-eq_coins_"] [data-testid="stWidgetLabel"] {
+                flex: none !important;
+                width: 100% !important;
+                text-align: center !important;
+            }
+            .item-thumb {
+                max-width: 180px;
+                margin: 0 auto;
+            }
+        }
+
+        /* Backstory & Notes reading layout */
+        .bn-read {
+            padding: 4px 0 8px 0;
+        }
+        .bn-read .ft-body {
+            font-size: 0.92rem;
+            line-height: 1.6;
+        }
+
+        /* Progressive enhancement: live auto-grow textareas while typing */
+        @supports (field-sizing: content) {
+            [class*="st-key-ft_edit_"] textarea {
+                field-sizing: content;
+                height: auto !important;
+                min-height: 68px !important;
+                max-height: 460px !important;
+            }
+            [class*="st-key-bn_edit_"] textarea {
+                field-sizing: content;
+                height: auto !important;
+                min-height: 120px !important;
+                max-height: 680px !important;
+            }
+        }
     </style>
 """, unsafe_allow_html=True)
 
 initialize_database()
 
+with st.container(key="sfx_unlock_slot"):
+    st.iframe(AUDIO_UNLOCK_HTML, height=1, width=1)
+
 # -------------------------
 # SIDEBAR (BRANDING, CHARACTER PICKER, NAV)
 # -------------------------
-st.sidebar.markdown("## 🐉 D&D Companion")
+st.sidebar.markdown("## D&D Companion")
 
 characters = get_characters()
 
@@ -1016,10 +2330,10 @@ if characters:
 
 page = st.sidebar.radio(
     "Pages",
-    ["Character Sheet", "Spellbook", "Spell Library", "Manage Characters"],
+    ["Character Sheet", "Spellbook", "Treasure", "Backstory & Notes", "Spell Library", "Manage Characters"],
 )
 
-st.sidebar.toggle("🔊 Spell SFX", value=True, key="sfx_enabled")
+st.sidebar.toggle("Spell SFX", value=True, key="sfx_enabled")
 
 # -------------------------
 # PAGE 1: CHARACTER SHEET (COMPACT 1-SCREEN LAYOUT)
@@ -1029,6 +2343,7 @@ if page == "Character Sheet":
     if not character:
         st.info("No characters yet. Open **Manage Characters** in the sidebar to create one.")
     else:
+        char_dict = dict(character)
         ability_scores = {ab: character[ab] for ab in ABILITIES}
         pb = calculate_proficiency_bonus(character["level"])
         save_profs = json.loads(character["saving_throw_proficiencies"])
@@ -1063,7 +2378,7 @@ if page == "Character Sheet":
                     flex-direction: row !important;
                     flex-wrap: nowrap !important;
                     align-items: center !important;
-                    gap: 14px !important;
+                    gap: 12px !important;
                 }}
                 [data-testid="stHorizontalBlock"]:has(.st-key-{btn_key}):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:first-child {{
                     flex: 0 0 auto !important;
@@ -1075,15 +2390,13 @@ if page == "Character Sheet":
                     width: auto !important;
                     min-width: 0 !important;
                 }}
-                div[class*="st-key-{btn_key}"] button {{
-                    width: 132px !important;
-                    height: 132px !important;
-                    min-height: 132px !important;
+                .st-key-{btn_key} button {{
+                    width: 96px !important;
+                    height: 96px !important;
+                    min-height: 96px !important;
                     padding: 0 !important;
-                    margin: 4px !important;
+                    margin: 2px !important;
                     border: 2px solid #2b180c !important;
-                    outline: 1.5px solid #2b180c !important;
-                    outline-offset: 3px !important;
                     border-radius: 4px !important;
                     position: relative !important;
                     overflow: hidden !important;
@@ -1092,15 +2405,15 @@ if page == "Character Sheet":
                     justify-content: center !important;
                     {bg_css}
                 }}
-                div[class*="st-key-{btn_key}"] button p {{
+                .st-key-{btn_key} button p {{
                     font-family: 'Cinzel', Georgia, serif !important;
-                    font-size: 3.2rem !important;
+                    font-size: 2.4rem !important;
                     font-weight: 700 !important;
                     color: rgba(74, 46, 27, 0.65) !important;
                     margin: 0 !important;
                     line-height: 1 !important;
                 }}
-                div[class*="st-key-{btn_key}"] button::after {{
+                .st-key-{btn_key} button::after {{
                     content: "Change Image";
                     position: absolute;
                     inset: 0;
@@ -1111,76 +2424,78 @@ if page == "Character Sheet":
                     justify-content: center;
                     text-align: center;
                     font-family: Georgia, serif;
-                    font-size: 0.9rem;
+                    font-size: 0.78rem;
                     font-weight: 700;
                     white-space: normal;
                     opacity: 0;
                     transition: opacity 0.16s ease;
                 }}
-                div[class*="st-key-{btn_key}"] button:hover::after,
-                div[class*="st-key-{btn_key}"] button:active::after {{
+                .st-key-{btn_key} button:hover::after,
+                .st-key-{btn_key} button:active::after {{
                     opacity: 1;
                 }}
                 @media (max-width: 640px) {{
                     [data-testid="stHorizontalBlock"]:has(.st-key-{btn_key}):not(:has([data-testid="stHorizontalBlock"])) {{
-                        gap: 10px !important;
+                        gap: 8px !important;
                         align-items: flex-start !important;
                     }}
-                    div[class*="st-key-{btn_key}"] button {{
-                        width: 100px !important;
-                        height: 100px !important;
-                        min-height: 100px !important;
+                    .st-key-{btn_key} button {{
+                        width: 76px !important;
+                        height: 76px !important;
+                        min-height: 76px !important;
                     }}
-                    div[class*="st-key-{btn_key}"] button p {{
-                        font-size: 2.3rem !important;
+                    .st-key-{btn_key} button p {{
+                        font-size: 1.9rem !important;
                     }}
                 }}
             </style>
         """, unsafe_allow_html=True)
 
-        with st.container(border=True):
-            p_col, right_col = st.columns([0.2, 0.8], vertical_alignment="center")
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+        p_col, name_col = st.columns([0.14, 0.86], vertical_alignment="center")
 
-            with p_col:
-                if st.button(btn_label, key=btn_key):
-                    open_portrait_dialog(selected_id, portrait_data)
+        with p_col:
+            if st.button(btn_label, key=btn_key):
+                open_portrait_dialog(selected_id, portrait_data)
 
-            with right_col:
-                top_stats = [
-                    ("AC", character["armor_class"]),
-                    ("Initiative", signed(character["initiative"])),
-                    ("Speed", f'{character["speed"]} ft'),
-                    ("Prof. Bonus", f"+{pb}"),
-                    ("Pass. Perc.", passive_perc),
-                ]
-                if spell_ability:
-                    sp_mod = calculate_modifier(ability_scores[spell_ability])
-                    top_stats.append(("DC / Atk", f"{8 + pb + sp_mod} / {signed(pb + sp_mod)}"))
+        with name_col:
+            st.markdown(
+                f'<div class="char-title">{html.escape(character["name"])}</div>'
+                f'<div class="char-subtitle">'
+                f'Level {character["level"]} {html.escape(character["species"])} {html.escape(character["character_class"])}'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
-                stat_cards_html = "".join(
-                    f'<div class="stat-box">'
-                    f'<div class="stat-label">{lbl}</div>'
-                    f'<div class="stat-val">{val}</div>'
-                    f'</div>'
-                    for lbl, val in top_stats
-                )
+        top_stats = [
+            ("AC", character["armor_class"]),
+            ("Initiative", signed(character["initiative"])),
+            ("Speed", f'{character["speed"]} ft'),
+            ("Prof. Bonus", f"+{pb}"),
+            ("Pass. Perc.", passive_perc),
+        ]
+        if spell_ability:
+            sp_mod = calculate_modifier(ability_scores[spell_ability])
+            top_stats.append(("DC / Atk", f"{8 + pb + sp_mod} / {signed(pb + sp_mod)}"))
 
-                st.markdown(
-                    f'<div class="char-title" style="font-size: 1.65rem;">{character["name"]}</div>'
-                    f'<div class="char-subtitle" style="font-size: 0.9rem; margin-bottom: 8px;">'
-                    f'Level {character["level"]} {character["species"]} {character["character_class"]}'
-                    f'</div>'
-                    f'<div class="stat-grid">{stat_cards_html}</div>',
-                    unsafe_allow_html=True,
-                )
+        stat_cards_html = "".join(
+            f'<div class="stat-box">'
+            f'<div class="stat-label">{lbl}</div>'
+            f'<div class="stat-val">{val}</div>'
+            f'</div>'
+            for lbl, val in top_stats
+        )
+        st.markdown(
+            f'<div class="stat-grid stat-grid-{len(top_stats)}">{stat_cards_html}</div>',
+            unsafe_allow_html=True,
+        )
 
         # --- MAIN 3-COLUMN SHEET ---
-        col_left, col_mid, col_right = st.columns([1.05, 1.4, 1.25])
+        col_left, col_mid, col_right = st.columns([1.0, 1.5, 1.15])
 
-        # LEFT COLUMN: Ability Scores (2x3 PC / 1x6 Mobile) + Saving Throws
+        # LEFT COLUMN: Ability Scores + Saving Throws
         with col_left:
-            with st.container(border=True):
-                st.markdown("**Ability Scores**")
+            with st.container(key="cs_col_left"):
                 ab_html = ""
                 for ab, short_lbl in ABILITIES.items():
                     score = ability_scores[ab]
@@ -1192,82 +2507,102 @@ if page == "Character Sheet":
                         f'<div class="ability-score">{score}</div>'
                         f'</div>'
                     )
-                st.markdown(f'<div class="ability-grid">{ab_html}</div>', unsafe_allow_html=True)
+                st.markdown(
+                    '<div class="section-heading"><span>Ability Scores</span></div>'
+                    f'<div class="ability-grid">{ab_html}</div>',
+                    unsafe_allow_html=True,
+                )
 
-            with st.container(border=True):
-                st.markdown("**Saving Throws** *(★ = Proficient)*")
+                st.markdown('<div style="height: 4px;"></div>', unsafe_allow_html=True)
+
                 save_html = ""
                 for ab, full_label in ABILITY_FULL_NAMES.items():
                     mod = calculate_modifier(ability_scores[ab])
                     is_prof = ab in save_profs
                     if is_prof:
                         mod += pb
-                    star = "★ " if is_prof else "· "
+                    row_cls = "sheet-row is-prof" if is_prof else "sheet-row"
+                    star = '<span class="prof-star">★</span>' if is_prof else ""
                     save_html += (
-                        f'<div class="sheet-row">'
-                        f'<span>{star}{full_label}</span>'
+                        f'<div class="{row_cls}">'
+                        f'<span class="sheet-label">{star}{full_label}</span>'
                         f'<span class="sheet-badge">{signed(mod)}</span>'
                         f'</div>'
                     )
-                st.markdown(save_html, unsafe_allow_html=True)
+                st.markdown(
+                    '<div class="section-heading">'
+                    '<span>Saving Throws</span>'
+                    '<span class="section-hint">★ Proficient</span>'
+                    '</div>'
+                    f'{save_html}',
+                    unsafe_allow_html=True,
+                )
 
-        # MIDDLE COLUMN: All 18 Skills in 2 compact sub-columns (9 per side)
+        # MIDDLE COLUMN: All 18 Skills in 2 CSS columns (9 rows each, PC & mobile)
         with col_mid:
-            with st.container(border=True):
-                st.markdown("**Skills** *(★ = Proficient)*")
+            with st.container(key="cs_col_mid"):
                 skill_items = list(SKILLS.items())
-                sk_col1, sk_col2 = st.columns(2)
-
-                for col_idx, chunk in enumerate((skill_items[:9], skill_items[9:])):
-                    html = ""
+                col_htmls = []
+                for chunk in (skill_items[:9], skill_items[9:]):
+                    rows = ""
                     for skill_name, ab in chunk:
                         mod = calculate_modifier(ability_scores[ab])
                         is_prof = skill_name in skill_profs
                         if is_prof:
                             mod += pb
-                        star = "★ " if is_prof else "· "
-                        html += (
-                            f'<div class="sheet-row">'
-                            f'<span>{star}{skill_name}'
+                        row_cls = "sheet-row is-prof" if is_prof else "sheet-row"
+                        star = '<span class="prof-star">★</span>' if is_prof else ""
+                        rows += (
+                            f'<div class="{row_cls}">'
+                            f'<span class="sheet-label">{star}{skill_name}'
                             f'<span class="sheet-sub">{ABILITIES[ab]}</span></span>'
                             f'<span class="sheet-badge">{signed(mod)}</span>'
                             f'</div>'
                         )
-                    with (sk_col1 if col_idx == 0 else sk_col2):
-                        st.markdown(html, unsafe_allow_html=True)
-
-        # RIGHT COLUMN: HP, Combat Controls, Death Saves, Conditions, Rest
-        with col_right:
-            with st.container(border=True):
-                hp_pct = min(1.0, max(0.0, character["current_hp"] / character["max_hp"]))
-                temp_badge = (
-                    f' <span style="font-size:0.85rem; color:#2b5c2b; font-weight:600;">(+{temp_hp} Temp)</span>'
-                    if temp_hp > 0 else ""
-                )
-                cond_badge = (
-                    f'<span style="font-size:0.78rem; color:#7a1f1f; font-weight:700;">{" · ".join(active_conditions)}</span>'
-                    if active_conditions else ""
-                )
+                    col_htmls.append(f'<div class="skills-col">{rows}</div>')
 
                 st.markdown(
-                    f'<div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:2px;">'
-                    f'<span><strong>Hit Points:</strong> <span style="font-size:1.25rem; font-weight:800;">{character["current_hp"]} / {character["max_hp"]}</span>{temp_badge}</span>'
-                    f'{cond_badge}'
+                    '<div class="section-heading">'
+                    '<span>Skills</span>'
+                    '<span class="section-hint">★ Proficient</span>'
+                    '</div>'
+                    f'<div class="skills-grid">{"".join(col_htmls)}</div>',
+                    unsafe_allow_html=True,
+                )
+
+        # RIGHT COLUMN: HP, Death Saves, Conditions, Rest
+        with col_right:
+            with st.container(key="cs_col_right"):
+                hp_pct = min(1.0, max(0.0, character["current_hp"] / character["max_hp"]))
+                temp_badge = (
+                    f' <span style="font-size:0.78rem; color:#2b5c2b; font-weight:600;">(+{temp_hp} Temp)</span>'
+                    if temp_hp > 0 else ""
+                )
+                cond_badges_html = build_condition_badges(active_conditions)
+
+                st.markdown(
+                    f'<div class="section-heading hp-heading">'
+                    f'<span>Hit Points</span>'
+                    f'<span class="hp-right">'
+                    f'{cond_badges_html}'
+                    f'<span class="hp-val">{character["current_hp"]} / {character["max_hp"]}{temp_badge}</span>'
+                    f'</span>'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
                 st.progress(hp_pct)
 
-                hp_amt = st.number_input(
-                    "HP Amount",
-                    min_value=0,
-                    max_value=9999,
-                    value=1,
-                    label_visibility="collapsed",
-                    key=f"hp_amt_{selected_id}",
-                )
+                c_hp_in, b_dmg, b_heal, b_tmp = st.columns([0.65, 1.0, 0.85, 1.05], vertical_alignment="center")
 
-                b_dmg, b_heal, b_tmp = st.columns(3)
+                with c_hp_in:
+                    hp_amt = st.number_input(
+                        "HP Amount",
+                        min_value=0,
+                        max_value=9999,
+                        value=1,
+                        label_visibility="collapsed",
+                        key=f"hp_amt_{selected_id}",
+                    )
 
                 with b_dmg:
                     if st.button("Damage", key=f"btn_dmg_{selected_id}", use_container_width=True):
@@ -1292,18 +2627,28 @@ if page == "Character Sheet":
 
                 # Death Saves (only when at 0 HP)
                 if character["current_hp"] == 0:
-                    st.error("💀 0 HP — Death Saving Throws")
+                    st.error("0 HP — Death Saving Throws")
                     succ = character["death_save_successes"]
                     fail = character["death_save_failures"]
 
                     ds1, ds2, ds3 = st.columns(3)
                     with ds1:
-                        st.caption(f"Pass: {'🟢' * succ}{'⚪' * (3 - succ)}")
+                        st.markdown(
+                            f'<div style="font-size:0.8rem; color:#4a2e1b; margin-bottom:2px;">Pass: '
+                            f'<span class="pip-pass">{"● " * succ}</span>'
+                            f'<span class="pip-empty">{"○ " * (3 - succ)}</span></div>',
+                            unsafe_allow_html=True,
+                        )
                         if st.button("+Pass", key=f"dsp_{selected_id}", disabled=(succ >= 3 or fail >= 3), use_container_width=True):
                             update_death_saves(selected_id, succ + 1, fail)
                             st.rerun()
                     with ds2:
-                        st.caption(f"Fail: {'🔴' * fail}{'⚪' * (3 - fail)}")
+                        st.markdown(
+                            f'<div style="font-size:0.8rem; color:#4a2e1b; margin-bottom:2px;">Fail: '
+                            f'<span class="pip-full">{"● " * fail}</span>'
+                            f'<span class="pip-empty">{"○ " * (3 - fail)}</span></div>',
+                            unsafe_allow_html=True,
+                        )
                         if st.button("+Fail", key=f"dsf_{selected_id}", disabled=(succ >= 3 or fail >= 3), use_container_width=True):
                             update_death_saves(selected_id, succ, fail + 1)
                             st.rerun()
@@ -1313,9 +2658,8 @@ if page == "Character Sheet":
                             update_death_saves(selected_id, 0, 0)
                             st.rerun()
 
-            # Compact Conditions & Rest Card
-            with st.container(border=True):
-                st.markdown("**Conditions**")
+                st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+                st.markdown('<div class="section-heading"><span>Conditions</span></div>', unsafe_allow_html=True)
                 sel_conds = st.multiselect(
                     "Conditions",
                     options=CONDITIONS,
@@ -1327,28 +2671,206 @@ if page == "Character Sheet":
                     update_conditions(selected_id, sel_conds)
                     st.rerun()
 
-                st.divider()
-                st.markdown("**Rest** *(Short Rest Hit Dice HP)*")
-                sr_heal = st.number_input(
-                    "Hit Dice HP",
-                    min_value=0,
-                    max_value=9999,
-                    value=0,
-                    label_visibility="collapsed",
-                    key=f"srh_{selected_id}",
+                st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+                st.markdown(
+                    '<div class="section-heading">'
+                    '<span>Rest</span>'
+                    '<span class="section-hint">Short Rest Hit Dice HP</span>'
+                    '</div>',
+                    unsafe_allow_html=True,
                 )
+                c_sr_in, r_short, r_long = st.columns([0.65, 1.0, 1.0], vertical_alignment="center")
 
-                r_short, r_long = st.columns(2)
+                with c_sr_in:
+                    sr_heal = st.number_input(
+                        "Hit Dice HP",
+                        min_value=0,
+                        max_value=9999,
+                        value=0,
+                        label_visibility="collapsed",
+                        key=f"srh_{selected_id}",
+                    )
+
                 with r_short:
-                    if st.button("⛺ Short Rest", key=f"sr_{selected_id}", use_container_width=True):
+                    if st.button("Short Rest", key=f"sr_{selected_id}", use_container_width=True):
                         take_short_rest(selected_id, sr_heal)
                         st.session_state["success_message"] = f'{character["name"]} took a Short Rest.'
                         st.rerun()
+
                 with r_long:
-                    if st.button("🌙 Long Rest", key=f"lr_{selected_id}", use_container_width=True):
+                    if st.button("Long Rest", key=f"lr_{selected_id}", use_container_width=True):
                         take_long_rest(selected_id)
                         st.session_state["success_message"] = f'{character["name"]} completed a Long Rest!'
                         st.rerun()
+
+        # --- LANGUAGES, FEATURES & TRAITS (DYNAMICALLY SIZED) ---
+        raw_languages = char_dict.get("languages") or ""
+        raw_features = char_dict.get("features") or ""
+        raw_traits = char_dict.get("traits") or ""
+
+        lang_html = format_languages_html(raw_languages)
+        features_html = format_multiline_html(raw_features, "No features added yet.")
+        traits_html = format_multiline_html(raw_traits, "No traits added yet.")
+
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="lang-row">'
+            f'<span class="lang-heading">Languages</span>'
+            f'{lang_html}'
+            f'</div>'
+            f'<div class="ft-grid">'
+            f'<div class="ft-col">'
+            f'<div class="section-heading"><span>Features</span>'
+            f'<span class="section-hint">Class · Subclass · Feats</span></div>'
+            f'{features_html}'
+            f'</div>'
+            f'<div class="ft-col">'
+            f'<div class="section-heading"><span>Traits</span>'
+            f'<span class="section-hint">Species · Background · Notes</span></div>'
+            f'{traits_html}'
+            f'</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        with st.expander("Edit Languages, Features & Traits"):
+            with st.container(key=f"ft_edit_{selected_id}"):
+                with st.form(f"edit_ft_form_{selected_id}"):
+                    f_lang = st.text_input(
+                        "Languages (comma-separated)",
+                        value=raw_languages,
+                        placeholder="e.g., Common, Elvish, Druidic",
+                    )
+                    f_col1, f_col2 = st.columns(2)
+                    with f_col1:
+                        f_feat = st.text_area(
+                            "Features",
+                            value=raw_features,
+                            height=calc_textarea_height(raw_features),
+                            placeholder="Class, subclass, background, and feat abilities...",
+                        )
+                    with f_col2:
+                        f_trait = st.text_area(
+                            "Traits",
+                            value=raw_traits,
+                            height=calc_textarea_height(raw_traits),
+                            placeholder="Species traits, darkvision, senses, personality notes...",
+                        )
+                    if st.form_submit_button("Save Languages, Features & Traits", type="primary"):
+                        update_character_details(selected_id, f_lang, f_feat, f_trait)
+                        st.session_state["success_message"] = "Languages, features & traits saved!"
+                        st.rerun()
+
+        # --- ATTACKS & SPELLCASTING + EQUIPMENT / CURRENCY ---
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+        col_atk, col_eq = st.columns([1.05, 1.15])
+
+        with col_atk:
+            with st.container(key="cs_atk_col"):
+                ah_l, ah_r = st.columns([2.6, 1], vertical_alignment="center")
+                with ah_l:
+                    st.markdown(
+                        '<div class="section-heading no-rule"><span>Attacks & Spellcasting</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                with ah_r:
+                    if st.button("+ Add", key=f"add_atk_btn_{selected_id}", use_container_width=False):
+                        open_attack_dialog(selected_id)
+
+                attacks = get_character_attacks(selected_id)
+                if not attacks:
+                    st.markdown(
+                        '<div class="ft-empty">No weapons, wands, or attacks added yet.</div>',
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.markdown(
+                        '<div class="atk-cols-hint">Name  —  Atk Bonus  ·  Damage / Type</div>',
+                        unsafe_allow_html=True,
+                    )
+                    for atk in attacks:
+                        atk_d = dict(atk)
+                        atk_str = atk_d.get("atk_bonus") or "—"
+                        dmg_str = atk_d.get("damage_type") or "—"
+                        header = f'{atk_d["name"]} — {atk_str} · {dmg_str}'
+
+                        with st.expander(header):
+                            st.markdown(
+                                f'<div class="item-stat-line">'
+                                f'<span><strong>Type:</strong> {html.escape(atk_d.get("category") or "Weapon")}</span>'
+                                f'<span><strong>Atk Bonus:</strong> {html.escape(atk_str)}</span>'
+                                f'<span><strong>Damage/Type:</strong> {html.escape(dmg_str)}</span>'
+                                f'</div>'
+                                f'{build_item_detail_html(atk_d.get("description"), atk_d.get("image_data"), atk_d["name"], "No backstory or extra notes yet.")}',
+                                unsafe_allow_html=True,
+                            )
+                            if st.button("Edit", key=f"edit_atk_{selected_id}_{atk_d['id']}"):
+                                open_attack_dialog(selected_id, atk_d)
+
+        with col_eq:
+            with st.container(key="cs_eq_col"):
+                eh_l, eh_r = st.columns([2.6, 1], vertical_alignment="center")
+                with eh_l:
+                    st.markdown(
+                        '<div class="section-heading no-rule"><span>Equipment</span></div>',
+                        unsafe_allow_html=True,
+                    )
+                with eh_r:
+                    if st.button("+ Add", key=f"add_eq_btn_{selected_id}", use_container_width=False):
+                        open_equipment_dialog(selected_id)
+
+                cur_col, item_col = st.columns([0.29, 0.71])
+
+                with cur_col:
+                    with st.container(key="cs_eq_cur_col"):
+                        with st.form(f"currency_form_{selected_id}", border=False):
+                            with st.container(key=f"eq_coins_{selected_id}"):
+                                coin_inputs = {}
+                                for coin_key, coin_lbl in CURRENCIES:
+                                    coin_inputs[coin_key] = st.number_input(
+                                        coin_lbl,
+                                        min_value=0,
+                                        max_value=9999999,
+                                        value=int(char_dict.get(coin_key) or 0),
+                                        step=1,
+                                        key=f"coin_{coin_key}_{selected_id}",
+                                    )
+                            if st.form_submit_button("Save Coins", use_container_width=True):
+                                update_character_currency(
+                                    selected_id,
+                                    coin_inputs["cp"],
+                                    coin_inputs["sp"],
+                                    coin_inputs["ep"],
+                                    coin_inputs["gp"],
+                                    coin_inputs["pp"],
+                                )
+                                st.session_state["success_message"] = "Currency updated!"
+                                st.rerun()
+
+                with item_col:
+                    equipment = get_character_equipment(selected_id)
+                    if not equipment:
+                        st.markdown(
+                            '<div class="ft-empty">No equipment added yet.</div>',
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        for item in equipment:
+                            item_d = dict(item)
+                            qty = int(item_d.get("quantity") or 1)
+                            qty_prefix = f"×{qty} " if qty > 1 else ""
+                            with st.expander(f'{qty_prefix}{item_d["name"]}'):
+                                st.markdown(
+                                    build_item_detail_html(
+                                        item_d.get("description"),
+                                        item_d.get("image_data"),
+                                        item_d["name"],
+                                        "No description added yet.",
+                                    ),
+                                    unsafe_allow_html=True,
+                                )
+                                if st.button("Edit", key=f"edit_eq_{selected_id}_{item_d['id']}"):
+                                    open_equipment_dialog(selected_id, item_d)
 
 # -------------------------
 # PAGE 2: SPELLBOOK (COMPACT ACTIVE CASTING)
@@ -1364,44 +2886,45 @@ elif page == "Spellbook":
             pb = calculate_proficiency_bonus(char_row["level"])
 
             # Top Spellcasting Header
-            with st.container(border=True):
-                t_left, t_right = st.columns([2.2, 1], vertical_alignment="center")
-                with t_left:
-                    st.markdown(
-                        f'<div class="sb-title">{char_row["name"]}\'s Spellbook</div>'
-                        f'<div class="sb-subtitle">Level {char_row["level"]} {char_row["character_class"]}</div>',
-                        unsafe_allow_html=True,
-                    )
-                with t_right:
-                    if st.button("🌙 Reset Slots", key=f"sb_lr_{char_id}", use_container_width=False):
-                        reset_spell_slots(char_id)
-                        st.session_state["success_message"] = "All spell slots restored."
-                        st.rerun()
+            t_left, t_right = st.columns([2.2, 1], vertical_alignment="center")
+            with t_left:
+                st.markdown(
+                    f'<div class="sb-title">{html.escape(char_row["name"])}\'s Spellbook</div>'
+                    f'<div class="sb-subtitle">Level {char_row["level"]} {html.escape(char_row["character_class"])}</div>',
+                    unsafe_allow_html=True,
+                )
+            with t_right:
+                if st.button("Reset Slots", key=f"sb_lr_{char_id}", use_container_width=False):
+                    reset_spell_slots(char_id)
+                    st.session_state["success_message"] = "All spell slots restored."
+                    st.rerun()
 
-                if spell_ability:
-                    sp_mod = calculate_modifier(char_row[spell_ability])
-                    spell_stats = [
-                        ("Ability", ABILITY_FULL_NAMES[spell_ability]),
-                        ("Save DC", 8 + pb + sp_mod),
-                        ("Spell Attack", signed(pb + sp_mod)),
-                    ]
-                    sp_html = "".join(
-                        f'<div class="stat-box">'
-                        f'<div class="stat-label">{lbl}</div>'
-                        f'<div class="stat-val">{val}</div>'
-                        f'</div>'
-                        for lbl, val in spell_stats
-                    )
-                    st.markdown(f'<div class="spell-stat-grid">{sp_html}</div>', unsafe_allow_html=True)
-                else:
-                    st.caption("No base spellcasting ability for this class.")
+            if spell_ability:
+                sp_mod = calculate_modifier(char_row[spell_ability])
+                spell_stats = [
+                    ("Ability", ABILITY_FULL_NAMES[spell_ability]),
+                    ("Save DC", 8 + pb + sp_mod),
+                    ("Spell Attack", signed(pb + sp_mod)),
+                ]
+                sp_html = "".join(
+                    f'<div class="stat-box">'
+                    f'<div class="stat-label">{lbl}</div>'
+                    f'<div class="stat-val">{val}</div>'
+                    f'</div>'
+                    for lbl, val in spell_stats
+                )
+                st.markdown(f'<div class="spell-stat-grid">{sp_html}</div>', unsafe_allow_html=True)
+            else:
+                st.caption("No base spellcasting ability for this class.")
+
+            st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
 
             # 2-Column Layout on PC / Stacked on Mobile
             slots_col, spells_col = st.columns([1.15, 1.65])
 
             with slots_col:
-                with st.container(border=True):
-                    st.markdown("**Spell Slots**")
+                with st.container(key="sb_slots_col"):
+                    st.markdown('<div class="section-heading"><span>Spell Slots</span></div>', unsafe_allow_html=True)
                     slots = get_character_spell_slots(char_id)
                     active_levels = [lvl for lvl in range(1, 10) if slots[lvl]["max_slots"] > 0]
 
@@ -1415,7 +2938,10 @@ elif page == "Spellbook":
 
                             s1, s2, s3 = st.columns([1.6, 0.7, 0.5], vertical_alignment="center")
                             with s1:
-                                pips = "🔵" * rem + "⚪" * used_s
+                                pips = (
+                                    f'<span class="pip-full">{"●" * rem}</span>'
+                                    f'<span class="pip-empty">{"○" * used_s}</span>'
+                                )
                                 st.markdown(
                                     f'<div class="slot-info">'
                                     f'<span class="slot-lbl">Lvl {lvl} <span class="slot-cnt">({rem}/{max_s})</span></span>'
@@ -1442,7 +2968,7 @@ elif page == "Spellbook":
                                     args=(char_id, lvl, used_s - 1),
                                 )
 
-                    with st.expander("⚙️ Configure Spell Slots"):
+                    with st.expander("Configure Spell Slots"):
                         if st.button(
                             f'Auto-Fill (Lvl {char_row["level"]} {char_row["character_class"]})',
                             key=f"autofill_{char_id}",
@@ -1469,154 +2995,326 @@ elif page == "Spellbook":
                                 st.rerun()
 
             with spells_col:
-                with st.container(border=True):
-                    character_spells = get_character_spells(char_id)
-                    cantrips = [s for s in character_spells if s["level"] == 0]
-                    prepared_leveled = [s for s in character_spells if s["level"] > 0 and s["prepared"]]
+                character_spells = get_character_spells(char_id)
+                cantrips = [s for s in character_spells if s["level"] == 0]
+                prepared_leveled = [s for s in character_spells if s["level"] > 0 and s["prepared"]]
 
-                    tab_prep, tab_known = st.tabs([
-                        f"Prepared ({len(prepared_leveled)} + {len(cantrips)} Cantrips)",
-                        f"All Known ({len(character_spells)})",
-                    ])
+                tab_prep, tab_known = st.tabs([
+                    f"Prepared ({len(prepared_leveled)} + {len(cantrips)} Cantrips)",
+                    f"All Known ({len(character_spells)})",
+                ])
 
-                    with tab_prep:
-                        if not cantrips and not prepared_leveled:
-                            st.info("No prepared spells yet. Prepare them in **All Known** or add spells from **Spell Library**.")
-                        else:
-                            if cantrips:
-                                st.caption("CANTRIPS (ALWAYS READY)")
-                                for spell in cantrips:
-                                    cast_key = f"spcast_cantrip_prep_{char_id}_{spell['id']}"
-                                    with st.expander(f'{spell["name"]} — Cantrip ({spell["casting_time"]})'):
-                                        st.caption(f'{spell["school"]} · {spell["spell_range"]} · {spell["components"]} · {spell["duration"]}')
-                                        if spell["damage"] or spell["saving_throw"]:
-                                            st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
-                                        st.write(spell["description"])
+                with tab_prep:
+                    if not cantrips and not prepared_leveled:
+                        st.info("No prepared spells yet. Prepare them in **All Known** or add spells from **Spell Library**.")
+                    else:
+                        if cantrips:
+                            st.caption("CANTRIPS (ALWAYS READY)")
+                            for spell in cantrips:
+                                cast_key = f"spcast_cantrip_prep_{char_id}_{spell['id']}"
+                                with st.expander(f'{spell["name"]} — Cantrip ({spell["casting_time"]})'):
+                                    st.caption(f'{spell["school"]} · {spell["spell_range"]} · {spell["components"]} · {spell["duration"]}')
+                                    if spell["damage"] or spell["saving_throw"]:
+                                        st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
+                                    st.write(spell["description"])
 
+                                    st.button(
+                                        "Cast Cantrip",
+                                        key=cast_key,
+                                        use_container_width=True,
+                                        on_click=handle_cast_spell,
+                                        args=(char_id, dict(spell), 0, 0, 0, cast_key),
+                                    )
+
+                        if prepared_leveled:
+                            st.caption("PREPARED SPELLS")
+                            for spell in prepared_leveled:
+                                lvl = spell["level"]
+                                slot_info = slots.get(lvl, {"max_slots": 0, "used_slots": 0})
+                                max_s = slot_info["max_slots"]
+                                used_s = slot_info["used_slots"]
+                                rem_s = max_s - used_s
+                                cast_key = f"spcast_prep_{char_id}_{spell['id']}"
+
+                                with st.expander(f'{spell["name"]} — Lvl {lvl} ({spell["casting_time"]})'):
+                                    st.caption(f'{spell["school"]} · {spell["spell_range"]} · {spell["components"]} · {spell["duration"]}')
+                                    if spell["damage"] or spell["saving_throw"]:
+                                        st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
+                                    st.write(spell["description"])
+
+                                    p_cast, p_unp = st.columns(2)
+                                    with p_cast:
+                                        cast_lbl = f"Cast ({rem_s}/{max_s})" if max_s > 0 else "Cast (0/0)"
                                         st.button(
-                                            "Cast Cantrip",
+                                            cast_lbl,
+                                            key=cast_key,
+                                            disabled=(rem_s <= 0),
+                                            use_container_width=True,
+                                            on_click=handle_cast_spell,
+                                            args=(char_id, dict(spell), lvl, used_s, max_s, cast_key),
+                                        )
+
+                                    with p_unp:
+                                        if st.button(
+                                            "Unprepare",
+                                            key=f"unp_{char_id}_{spell['id']}",
+                                            use_container_width=True,
+                                        ):
+                                            update_spell_prepared(char_id, spell["id"], False)
+                                            st.rerun()
+
+                with tab_known:
+                    if not character_spells:
+                        st.info("No known spells yet. Head to **Spell Library** to add some.")
+                    else:
+                        for spell in character_spells:
+                            lvl = spell["level"]
+                            lvl_lbl = "Cantrip" if lvl == 0 else f"Lvl {lvl}"
+                            badge = "Always Ready" if lvl == 0 else ("★ Prepared" if spell["prepared"] else "Known")
+
+                            with st.expander(f'{spell["name"]} — {lvl_lbl} · {badge}'):
+                                st.caption(f'{spell["school"]} · {spell["casting_time"]} · {spell["spell_range"]} · {spell["duration"]}')
+                                if spell["damage"] or spell["saving_throw"]:
+                                    st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
+                                st.write(spell["description"])
+
+                                if lvl > 0:
+                                    slot_info = slots.get(lvl, {"max_slots": 0, "used_slots": 0})
+                                    max_s = slot_info["max_slots"]
+                                    used_s = slot_info["used_slots"]
+                                    rem_s = max_s - used_s
+                                    cast_key = f"spcast_known_{char_id}_{spell['id']}"
+
+                                    b_cast, b_prep, b_rm = st.columns(3)
+                                    with b_cast:
+                                        st.button(
+                                            "Cast",
+                                            key=cast_key,
+                                            disabled=(rem_s <= 0),
+                                            use_container_width=True,
+                                            on_click=handle_cast_spell,
+                                            args=(char_id, dict(spell), lvl, used_s, max_s, cast_key),
+                                        )
+                                    with b_prep:
+                                        lbl = "Unprepare" if spell["prepared"] else "Prepare"
+                                        if st.button(
+                                            lbl,
+                                            key=f"tp_{char_id}_{spell['id']}",
+                                            use_container_width=True,
+                                        ):
+                                            update_spell_prepared(char_id, spell["id"], not bool(spell["prepared"]))
+                                            st.rerun()
+                                    with b_rm:
+                                        if st.button(
+                                            "Remove",
+                                            key=f"rm_{char_id}_{spell['id']}",
+                                            use_container_width=True,
+                                        ):
+                                            remove_spell_from_character(char_id, spell["id"])
+                                            st.rerun()
+                                else:
+                                    cast_key = f"spcast_cantrip_known_{char_id}_{spell['id']}"
+                                    b_cast, b_rm = st.columns(2)
+                                    with b_cast:
+                                        st.button(
+                                            "Cast",
                                             key=cast_key,
                                             use_container_width=True,
                                             on_click=handle_cast_spell,
                                             args=(char_id, dict(spell), 0, 0, 0, cast_key),
                                         )
-
-                            if prepared_leveled:
-                                st.caption("PREPARED SPELLS")
-                                for spell in prepared_leveled:
-                                    lvl = spell["level"]
-                                    slot_info = slots.get(lvl, {"max_slots": 0, "used_slots": 0})
-                                    max_s = slot_info["max_slots"]
-                                    used_s = slot_info["used_slots"]
-                                    rem_s = max_s - used_s
-                                    cast_key = f"spcast_prep_{char_id}_{spell['id']}"
-
-                                    with st.expander(f'{spell["name"]} — Lvl {lvl} ({spell["casting_time"]})'):
-                                        st.caption(f'{spell["school"]} · {spell["spell_range"]} · {spell["components"]} · {spell["duration"]}')
-                                        if spell["damage"] or spell["saving_throw"]:
-                                            st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
-                                        st.write(spell["description"])
-
-                                        p_cast, p_unp = st.columns(2)
-                                        with p_cast:
-                                            cast_lbl = f"Cast ({rem_s}/{max_s})" if max_s > 0 else "Cast (0/0)"
-                                            st.button(
-                                                cast_lbl,
-                                                key=cast_key,
-                                                disabled=(rem_s <= 0),
-                                                use_container_width=True,
-                                                on_click=handle_cast_spell,
-                                                args=(char_id, dict(spell), lvl, used_s, max_s, cast_key),
-                                            )
-
-                                        with p_unp:
-                                            if st.button(
-                                                "Unprepare",
-                                                key=f"unp_{char_id}_{spell['id']}",
-                                                use_container_width=True,
-                                            ):
-                                                update_spell_prepared(char_id, spell["id"], False)
-                                                st.rerun()
-
-                    with tab_known:
-                        if not character_spells:
-                            st.info("No known spells yet. Head to **Spell Library** to add some.")
-                        else:
-                            for spell in character_spells:
-                                lvl = spell["level"]
-                                lvl_lbl = "Cantrip" if lvl == 0 else f"Lvl {lvl}"
-                                badge = "Always Ready" if lvl == 0 else ("⭐ Prepared" if spell["prepared"] else "Known")
-
-                                with st.expander(f'{spell["name"]} — {lvl_lbl} · {badge}'):
-                                    st.caption(f'{spell["school"]} · {spell["casting_time"]} · {spell["spell_range"]} · {spell["duration"]}')
-                                    if spell["damage"] or spell["saving_throw"]:
-                                        st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
-                                    st.write(spell["description"])
-
-                                    if lvl > 0:
-                                        slot_info = slots.get(lvl, {"max_slots": 0, "used_slots": 0})
-                                        max_s = slot_info["max_slots"]
-                                        used_s = slot_info["used_slots"]
-                                        rem_s = max_s - used_s
-                                        cast_key = f"spcast_known_{char_id}_{spell['id']}"
-
-                                        b_cast, b_prep, b_rm = st.columns(3)
-                                        with b_cast:
-                                            st.button(
-                                                "Cast",
-                                                key=cast_key,
-                                                disabled=(rem_s <= 0),
-                                                use_container_width=True,
-                                                on_click=handle_cast_spell,
-                                                args=(char_id, dict(spell), lvl, used_s, max_s, cast_key),
-                                            )
-                                        with b_prep:
-                                            lbl = "Unprepare" if spell["prepared"] else "Prepare"
-                                            if st.button(
-                                                lbl,
-                                                key=f"tp_{char_id}_{spell['id']}",
-                                                use_container_width=True,
-                                            ):
-                                                update_spell_prepared(char_id, spell["id"], not bool(spell["prepared"]))
-                                                st.rerun()
-                                        with b_rm:
-                                            if st.button(
-                                                "Remove",
-                                                key=f"rm_{char_id}_{spell['id']}",
-                                                use_container_width=True,
-                                            ):
-                                                remove_spell_from_character(char_id, spell["id"])
-                                                st.rerun()
-                                    else:
-                                        cast_key = f"spcast_cantrip_known_{char_id}_{spell['id']}"
-                                        b_cast, b_rm = st.columns(2)
-                                        with b_cast:
-                                            st.button(
-                                                "Cast",
-                                                key=cast_key,
-                                                use_container_width=True,
-                                                on_click=handle_cast_spell,
-                                                args=(char_id, dict(spell), 0, 0, 0, cast_key),
-                                            )
-                                        with b_rm:
-                                            if st.button(
-                                                "Remove",
-                                                key=f"rm_{char_id}_{spell['id']}",
-                                                use_container_width=True,
-                                            ):
-                                                remove_spell_from_character(char_id, spell["id"])
-                                                st.rerun()
+                                    with b_rm:
+                                        if st.button(
+                                            "Remove",
+                                            key=f"rm_{char_id}_{spell['id']}",
+                                            use_container_width=True,
+                                        ):
+                                            remove_spell_from_character(char_id, spell["id"])
+                                            st.rerun()
 
             # Fixed hidden slots at the bottom of the fragment so nothing above shifts
             render_pending_feedback("sb")
 
         render_spellbook(selected_id, character)
+
 # -------------------------
-# PAGE 3: SPELL LIBRARY (BROWSE, CREATE, EDIT, DELETE)
+# PAGE 3: TREASURE & VALUABLES
+# -------------------------
+elif page == "Treasure":
+
+    if not character:
+        st.info("Create a character in **Manage Characters** first.")
+    else:
+        st.markdown(
+            f'<div class="sb-title">{html.escape(character["name"])}\'s Treasure</div>'
+            f'<div class="sb-subtitle">'
+            f'Level {character["level"]} {html.escape(character["species"])} {html.escape(character["character_class"])}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+
+        th_l, th_r = st.columns([3, 1], vertical_alignment="center")
+        with th_l:
+            st.markdown(
+                '<div class="section-heading no-rule"><span>Treasure & Valuables</span></div>',
+                unsafe_allow_html=True,
+            )
+        with th_r:
+            if st.button("+ Add", key=f"add_tr_btn_{selected_id}", use_container_width=False):
+                open_treasure_dialog(selected_id)
+
+        treasures = get_character_treasure(selected_id)
+
+        if not treasures:
+            st.markdown(
+                '<div class="ft-empty">No treasure logged yet. Click <strong>+ Add</strong> to record gems, art objects, relics, or loot.</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            tf1, tf2 = st.columns([2, 1])
+            with tf1:
+                tr_search = st.text_input(
+                    "Search treasure",
+                    key=f"tr_search_{selected_id}",
+                    placeholder="Filter by title or description...",
+                    label_visibility="collapsed",
+                )
+            with tf2:
+                tr_cat_filter = st.selectbox(
+                    "Category",
+                    ["All Categories"] + TREASURE_CATEGORIES,
+                    key=f"tr_cat_filter_{selected_id}",
+                    label_visibility="collapsed",
+                )
+
+            q = tr_search.strip().lower()
+            filtered_treasure = [
+                t for t in treasures
+                if (
+                    not q
+                    or q in (dict(t).get("title") or "").lower()
+                    or q in (dict(t).get("description") or "").lower()
+                )
+                and (
+                    tr_cat_filter == "All Categories"
+                    or (dict(t).get("category") or "Gem / Jewel") == tr_cat_filter
+                )
+            ]
+
+            if not filtered_treasure:
+                st.info("No treasure matches your filter.")
+            else:
+                for item in filtered_treasure:
+                    tr_d = dict(item)
+                    cat = tr_d.get("category") or "Gem / Jewel"
+                    qty = int(tr_d.get("quantity") or 1)
+                    qty_prefix = f"×{qty} " if qty > 1 else ""
+                    val_str = (tr_d.get("value_text") or "").strip()
+                    val_suffix = f" — {val_str}" if val_str else ""
+                    header = f'{qty_prefix}{tr_d["title"]}{val_suffix}'
+
+                    with st.expander(header):
+                        val_display = html.escape(val_str) if val_str else "—"
+                        st.markdown(
+                            f'<div class="item-stat-line">'
+                            f'<span><strong>Category:</strong> {html.escape(cat)}</span>'
+                            f'<span><strong>Qty:</strong> {qty}</span>'
+                            f'<span><strong>Value:</strong> {val_display}</span>'
+                            f'</div>'
+                            f'{build_item_detail_html(tr_d.get("description"), tr_d.get("image_data"), tr_d["title"], "No description or notes added yet.")}',
+                            unsafe_allow_html=True,
+                        )
+                        if st.button("Edit", key=f"edit_tr_{selected_id}_{tr_d['id']}"):
+                            open_treasure_dialog(selected_id, tr_d)
+
+# -------------------------
+# PAGE 4: BACKSTORY & NOTES
+# -------------------------
+elif page == "Backstory & Notes":
+
+    if not character:
+        st.info("Create a character in **Manage Characters** first.")
+    else:
+        char_dict = dict(character)
+        raw_backstory = char_dict.get("backstory") or ""
+        raw_notes = char_dict.get("notes") or ""
+
+        st.markdown(
+            f'<div class="sb-title">{html.escape(character["name"])}\'s Journal</div>'
+            f'<div class="sb-subtitle">'
+            f'Level {character["level"]} {html.escape(character["species"])} {html.escape(character["character_class"])}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+
+        tab_backstory, tab_notes = st.tabs(["Backstory", "Notes"])
+
+        with tab_backstory:
+            bs_words = len(raw_backstory.split())
+            bs_hint = f"{bs_words} word{'s' if bs_words != 1 else ''}" if bs_words else "Empty"
+            st.markdown(
+                f'<div class="section-heading">'
+                f'<span>Character Backstory</span>'
+                f'<span class="section-hint">{bs_hint}</span>'
+                f'</div>'
+                f'<div class="bn-read">'
+                f'{format_multiline_html(raw_backstory, "No backstory written yet.")}'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+            with st.expander("Edit Backstory", expanded=not bool(raw_backstory.strip())):
+                with st.container(key=f"bn_edit_bs_{selected_id}"):
+                    with st.form(f"edit_backstory_form_{selected_id}", border=False):
+                        bs_input = st.text_area(
+                            "Backstory",
+                            value=raw_backstory,
+                            height=calc_textarea_height(raw_backstory, min_h=160, max_h=680, chars_per_line=90),
+                            label_visibility="collapsed",
+                            placeholder="Origin, family, defining moments, goals, secrets, allies, rivals...",
+                        )
+                        if st.form_submit_button("Save Backstory", type="primary"):
+                            update_character_backstory(selected_id, bs_input)
+                            st.session_state["success_message"] = "Backstory saved!"
+                            st.rerun()
+
+        with tab_notes:
+            nt_words = len(raw_notes.split())
+            nt_hint = f"{nt_words} word{'s' if nt_words != 1 else ''}" if nt_words else "Empty"
+            st.markdown(
+                f'<div class="section-heading">'
+                f'<span>Notes</span>'
+                f'<span class="section-hint">{nt_hint}</span>'
+                f'</div>'
+                f'<div class="bn-read">'
+                f'{format_multiline_html(raw_notes, "No notes yet.")}'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+            with st.expander("Edit Notes", expanded=not bool(raw_notes.strip())):
+                with st.container(key=f"bn_edit_nt_{selected_id}"):
+                    with st.form(f"edit_notes_form_{selected_id}", border=False):
+                        nt_input = st.text_area(
+                            "Notes",
+                            value=raw_notes,
+                            height=calc_textarea_height(raw_notes, min_h=160, max_h=680, chars_per_line=90),
+                            label_visibility="collapsed",
+                            placeholder="Session recaps, NPCs, quests, clues, loot to split, reminders...",
+                        )
+                        if st.form_submit_button("Save Notes", type="primary"):
+                            update_character_notes(selected_id, nt_input)
+                            st.session_state["success_message"] = "Notes saved!"
+                            st.rerun()
+
+# -------------------------
+# PAGE 5: SPELL LIBRARY (BROWSE, CREATE, EDIT, DELETE)
 # -------------------------
 elif page == "Spell Library":
 
-    st.markdown("### 📚 Shared Spell Library")
+    st.markdown("### Shared Spell Library")
     all_spells = get_spells()
     sound_files = list_sound_files()
     up_nonce = st.session_state.get("sfx_upload_nonce", 0)
@@ -1656,7 +3354,7 @@ elif page == "Spell Library":
             for spell in filtered_spells:
                 lvl_lbl = "Cantrip" if spell["level"] == 0 else f'Level {spell["level"]}'
                 custom_sfx = dict(spell).get("sound_file")
-                sfx_part = f' · 🔊 {custom_sfx}' if custom_sfx else ""
+                sfx_part = f' · SFX: {custom_sfx}' if custom_sfx else ""
                 with st.expander(f'{spell["name"]} — {lvl_lbl} ({spell["ruleset"]})'):
                     st.caption(
                         f'{spell["school"]} · {spell["casting_time"]} · {spell["spell_range"]} '
@@ -1777,16 +3475,17 @@ elif page == "Spell Library":
             with pv1:
                 st.caption(sfx_status)
             with pv2:
+                test_key = f"test_sfx_{sel_spell_id}"
                 if st.button(
-                    "🔊 Test Sound",
-                    key=f"test_sfx_{sel_spell_id}",
+                    "Test Sound",
+                    key=test_key,
                     disabled=(preview_path is None),
                     use_container_width=True,
                 ):
                     if not st.session_state.get("sfx_enabled", True):
                         st.warning("Turn on **Spell SFX** in the sidebar to hear previews.")
                     else:
-                        queue_spell_sound(sel_spell)
+                        trigger_spell_cast(sel_spell, test_key)
                         st.rerun()
 
             edit_sound_options = [""] + sound_files
@@ -1871,7 +3570,7 @@ elif page == "Spell Library":
                         st.session_state["success_message"] = f'"{clean_e}" updated.'
                         st.rerun()
 
-            with st.expander(f'🗑️ Permanently Delete "{sel_spell["name"]}"'):
+            with st.expander(f'Permanently Delete "{sel_spell["name"]}"'):
                 confirm_del = st.checkbox("Confirm permanent deletion from all spellbooks", key=f"del_sp_{sel_spell_id}")
                 if st.button("Delete Spell", disabled=not confirm_del, type="primary"):
                     delete_spell(sel_spell_id)
@@ -1879,11 +3578,11 @@ elif page == "Spell Library":
                     st.rerun()
 
 # -------------------------
-# PAGE 4: MANAGE CHARACTERS (CREATE, EDIT, DELETE)
+# PAGE 6: MANAGE CHARACTERS (CREATE, EDIT, DELETE)
 # -------------------------
 elif page == "Manage Characters":
 
-    st.markdown("### ⚙️ Manage Characters")
+    st.markdown("### Manage Characters")
 
     tab_create, tab_edit = st.tabs(["Create New Character", "Edit / Delete Active Character"])
 
@@ -2014,11 +3713,12 @@ elif page == "Manage Characters":
                         st.session_state["success_message"] = f"{e_name.strip()} updated!"
                         st.rerun()
 
-            with st.expander(f'🗑️ Delete {character["name"]}'):
+            with st.expander(f'Delete {character["name"]}'):
                 confirm_c_del = st.checkbox(f'Permanently delete {character["name"]}', key=f"del_c_{selected_id}")
                 if st.button("Delete Character", disabled=not confirm_c_del, type="primary"):
                     delete_character(selected_id)
                     st.session_state["success_message"] = f'{character["name"]} was deleted.'
                     st.rerun()
+
 if page != "Spellbook":
     render_pending_feedback("app")

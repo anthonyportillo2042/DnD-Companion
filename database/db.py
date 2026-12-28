@@ -34,7 +34,17 @@ def initialize_database():
             constitution INTEGER NOT NULL,
             intelligence INTEGER NOT NULL,
             wisdom INTEGER NOT NULL,
-            charisma INTEGER NOT NULL
+            charisma INTEGER NOT NULL,
+            languages TEXT NOT NULL DEFAULT '',
+            features TEXT NOT NULL DEFAULT '',
+            traits TEXT NOT NULL DEFAULT '',
+            cp INTEGER NOT NULL DEFAULT 0,
+            sp INTEGER NOT NULL DEFAULT 0,
+            ep INTEGER NOT NULL DEFAULT 0,
+            gp INTEGER NOT NULL DEFAULT 0,
+            pp INTEGER NOT NULL DEFAULT 0,
+            backstory TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
         )
     """)
 
@@ -87,6 +97,38 @@ def initialize_database():
             ALTER TABLE characters
             ADD COLUMN portrait TEXT
         """)
+
+    if "languages" not in columns:
+        conn.execute("""
+            ALTER TABLE characters
+            ADD COLUMN languages TEXT NOT NULL DEFAULT ''
+        """)
+
+    if "features" not in columns:
+        conn.execute("""
+            ALTER TABLE characters
+            ADD COLUMN features TEXT NOT NULL DEFAULT ''
+        """)
+
+    if "traits" not in columns:
+        conn.execute("""
+            ALTER TABLE characters
+            ADD COLUMN traits TEXT NOT NULL DEFAULT ''
+        """)
+
+    for coin in ("cp", "sp", "ep", "gp", "pp"):
+        if coin not in columns:
+            conn.execute(f"""
+                ALTER TABLE characters
+                ADD COLUMN {coin} INTEGER NOT NULL DEFAULT 0
+            """)
+
+    for field in ("backstory", "notes"):
+        if field not in columns:
+            conn.execute(f"""
+                ALTER TABLE characters
+                ADD COLUMN {field} TEXT NOT NULL DEFAULT ''
+            """)
 
     # Shared spell library
     conn.execute("""
@@ -157,27 +199,89 @@ def initialize_database():
         )
     """)
 
+    # Character weapons, wands, and custom attacks
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS character_attacks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Weapon',
+            atk_bonus TEXT NOT NULL DEFAULT '',
+            damage_type TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            image_data TEXT,
+
+            FOREIGN KEY (character_id)
+                REFERENCES characters(id)
+                ON DELETE CASCADE
+        )
+    """)
+
+    # Character equipment & gear
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS character_equipment (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 1,
+            description TEXT NOT NULL DEFAULT '',
+            image_data TEXT,
+
+            FOREIGN KEY (character_id)
+                REFERENCES characters(id)
+                ON DELETE CASCADE
+        )
+    """)
+
+    # Character treasure, gems, art objects & relics
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS character_treasure (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Gem / Jewel',
+            quantity INTEGER NOT NULL DEFAULT 1,
+            value_text TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            image_data TEXT,
+
+            FOREIGN KEY (character_id)
+                REFERENCES characters(id)
+                ON DELETE CASCADE
+        )
+    """)
+
     conn.commit()
     conn.close()
 
 
 def create_character(character):
     conn = get_connection()
+    character_data = {
+        **character,
+        "languages": character.get("languages") or "",
+        "features": character.get("features") or "",
+        "traits": character.get("traits") or "",
+    }
 
     conn.execute("""
         INSERT INTO characters (
             name, character_class, species, level,
             max_hp, current_hp, armor_class, initiative, speed,
             strength, dexterity, constitution,
-            intelligence, wisdom, charisma, skill_proficiencies, saving_throw_proficiencies
+            intelligence, wisdom, charisma,
+            skill_proficiencies, saving_throw_proficiencies,
+            languages, features, traits
         )
         VALUES (
             :name, :character_class, :species, :level,
             :max_hp, :current_hp, :armor_class, :initiative, :speed,
             :strength, :dexterity, :constitution,
-            :intelligence, :wisdom, :charisma, :skill_proficiencies, :saving_throw_proficiencies
+            :intelligence, :wisdom, :charisma,
+            :skill_proficiencies, :saving_throw_proficiencies,
+            :languages, :features, :traits
         )
-    """, character)
+    """, character_data)
 
     conn.commit()
     conn.close()
@@ -220,6 +324,10 @@ def update_character(character_id, character):
             character["saving_throw_proficiencies"]
         )
 
+    character["languages"] = character.get("languages")
+    character["features"] = character.get("features")
+    character["traits"] = character.get("traits")
+
     conn.execute("""
         UPDATE characters
         SET name = :name,
@@ -238,9 +346,78 @@ def update_character(character_id, character):
             wisdom = :wisdom,
             charisma = :charisma,
             skill_proficiencies = :skill_proficiencies,
-            saving_throw_proficiencies = :saving_throw_proficiencies
+            saving_throw_proficiencies = :saving_throw_proficiencies,
+            languages = COALESCE(:languages, languages),
+            features = COALESCE(:features, features),
+            traits = COALESCE(:traits, traits)
         WHERE id = :id
     """, {**character, "id": character_id})
+
+    conn.commit()
+    conn.close()
+
+
+def update_character_details(character_id, languages, features, traits):
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE characters
+        SET languages = ?,
+            features = ?,
+            traits = ?
+        WHERE id = ?
+    """, (
+        (languages or "").strip(),
+        (features or "").strip(),
+        (traits or "").strip(),
+        character_id,
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+def update_character_currency(character_id, cp, sp, ep, gp, pp):
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE characters
+        SET cp = ?, sp = ?, ep = ?, gp = ?, pp = ?
+        WHERE id = ?
+    """, (
+        max(0, int(cp)),
+        max(0, int(sp)),
+        max(0, int(ep)),
+        max(0, int(gp)),
+        max(0, int(pp)),
+        character_id,
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+def update_character_backstory(character_id, backstory):
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE characters
+        SET backstory = ?
+        WHERE id = ?
+    """, ((backstory or "").strip(), character_id))
+
+    conn.commit()
+    conn.close()
+
+
+def update_character_notes(character_id, notes):
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE characters
+        SET notes = ?
+        WHERE id = ?
+    """, ((notes or "").strip(), character_id))
 
     conn.commit()
     conn.close()
@@ -759,5 +936,261 @@ def update_character_portrait(character_id, portrait_data):
         WHERE id = ?
     """, (portrait_data, character_id))
 
+    conn.commit()
+    conn.close()
+
+
+def get_character_attacks(character_id):
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT * FROM character_attacks
+        WHERE character_id = ?
+        ORDER BY id
+    """, (character_id,)).fetchall()
+
+    conn.close()
+    return rows
+
+
+def create_character_attack(character_id, attack):
+    conn = get_connection()
+
+    cursor = conn.execute("""
+        INSERT INTO character_attacks (
+            character_id, name, category, atk_bonus,
+            damage_type, description, image_data
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (
+        character_id,
+        attack["name"].strip(),
+        attack.get("category") or "Weapon",
+        (attack.get("atk_bonus") or "").strip(),
+        (attack.get("damage_type") or "").strip(),
+        (attack.get("description") or "").strip(),
+        attack.get("image_data"),
+    ))
+
+    attack_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return attack_id
+
+
+def update_character_attack(attack_id, attack):
+    conn = get_connection()
+
+    if "image_data" in attack:
+        conn.execute("""
+            UPDATE character_attacks
+            SET name = ?,
+                category = ?,
+                atk_bonus = ?,
+                damage_type = ?,
+                description = ?,
+                image_data = ?
+            WHERE id = ?
+        """, (
+            attack["name"].strip(),
+            attack.get("category") or "Weapon",
+            (attack.get("atk_bonus") or "").strip(),
+            (attack.get("damage_type") or "").strip(),
+            (attack.get("description") or "").strip(),
+            attack["image_data"],
+            attack_id,
+        ))
+    else:
+        conn.execute("""
+            UPDATE character_attacks
+            SET name = ?,
+                category = ?,
+                atk_bonus = ?,
+                damage_type = ?,
+                description = ?
+            WHERE id = ?
+        """, (
+            attack["name"].strip(),
+            attack.get("category") or "Weapon",
+            (attack.get("atk_bonus") or "").strip(),
+            (attack.get("damage_type") or "").strip(),
+            (attack.get("description") or "").strip(),
+            attack_id,
+        ))
+
+    conn.commit()
+    conn.close()
+
+
+def delete_character_attack(attack_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM character_attacks WHERE id = ?", (attack_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_character_equipment(character_id):
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT * FROM character_equipment
+        WHERE character_id = ?
+        ORDER BY id
+    """, (character_id,)).fetchall()
+
+    conn.close()
+    return rows
+
+
+def create_character_equipment(character_id, item):
+    conn = get_connection()
+
+    cursor = conn.execute("""
+        INSERT INTO character_equipment (
+            character_id, name, quantity, description, image_data
+        )
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        character_id,
+        item["name"].strip(),
+        max(1, int(item.get("quantity") or 1)),
+        (item.get("description") or "").strip(),
+        item.get("image_data"),
+    ))
+
+    item_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return item_id
+
+
+def update_character_equipment(item_id, item):
+    conn = get_connection()
+
+    if "image_data" in item:
+        conn.execute("""
+            UPDATE character_equipment
+            SET name = ?,
+                quantity = ?,
+                description = ?,
+                image_data = ?
+            WHERE id = ?
+        """, (
+            item["name"].strip(),
+            max(1, int(item.get("quantity") or 1)),
+            (item.get("description") or "").strip(),
+            item["image_data"],
+            item_id,
+        ))
+    else:
+        conn.execute("""
+            UPDATE character_equipment
+            SET name = ?,
+                quantity = ?,
+                description = ?
+            WHERE id = ?
+        """, (
+            item["name"].strip(),
+            max(1, int(item.get("quantity") or 1)),
+            (item.get("description") or "").strip(),
+            item_id,
+        ))
+
+    conn.commit()
+    conn.close()
+
+
+def delete_character_equipment(item_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM character_equipment WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_character_treasure(character_id):
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT * FROM character_treasure
+        WHERE character_id = ?
+        ORDER BY id
+    """, (character_id,)).fetchall()
+
+    conn.close()
+    return rows
+
+
+def create_character_treasure(character_id, item):
+    conn = get_connection()
+
+    cursor = conn.execute("""
+        INSERT INTO character_treasure (
+            character_id, title, category, quantity,
+            value_text, description, image_data
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (
+        character_id,
+        item["title"].strip(),
+        item.get("category") or "Gem / Jewel",
+        max(1, int(item.get("quantity") or 1)),
+        (item.get("value_text") or "").strip(),
+        (item.get("description") or "").strip(),
+        item.get("image_data"),
+    ))
+
+    treasure_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return treasure_id
+
+
+def update_character_treasure(treasure_id, item):
+    conn = get_connection()
+
+    if "image_data" in item:
+        conn.execute("""
+            UPDATE character_treasure
+            SET title = ?,
+                category = ?,
+                quantity = ?,
+                value_text = ?,
+                description = ?,
+                image_data = ?
+            WHERE id = ?
+        """, (
+            item["title"].strip(),
+            item.get("category") or "Gem / Jewel",
+            max(1, int(item.get("quantity") or 1)),
+            (item.get("value_text") or "").strip(),
+            (item.get("description") or "").strip(),
+            item["image_data"],
+            treasure_id,
+        ))
+    else:
+        conn.execute("""
+            UPDATE character_treasure
+            SET title = ?,
+                category = ?,
+                quantity = ?,
+                value_text = ?,
+                description = ?
+            WHERE id = ?
+        """, (
+            item["title"].strip(),
+            item.get("category") or "Gem / Jewel",
+            max(1, int(item.get("quantity") or 1)),
+            (item.get("value_text") or "").strip(),
+            (item.get("description") or "").strip(),
+            treasure_id,
+        ))
+
+    conn.commit()
+    conn.close()
+
+
+def delete_character_treasure(treasure_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM character_treasure WHERE id = ?", (treasure_id,))
     conn.commit()
     conn.close()
