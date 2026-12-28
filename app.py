@@ -3602,6 +3602,11 @@ elif page == "Manage Characters":
                 initiative = st.number_input("Initiative Bonus", -20, 20, 0)
                 speed = st.number_input("Speed (ft)", 0, 999, 30)
 
+            custom_species = st.text_input(
+                "Custom Species (if Species is set to Other)",
+                placeholder="e.g., Aasimar, Tabaxi, Warforged, Genasi",
+            )
+
             st.caption("ABILITY SCORES")
             a_cols = st.columns(6)
             strength = a_cols[0].number_input("STR", 1, 30, 10)
@@ -3622,13 +3627,16 @@ elif page == "Manage Characters":
                 )
 
             if st.form_submit_button("Create Character", type="primary"):
+                final_species = custom_species.strip() if species == "Other" else species
                 if not name.strip():
                     st.error("Please enter a character name.")
+                elif species == "Other" and not final_species:
+                    st.error("Please enter a custom species name.")
                 else:
                     create_character({
                         "name": name.strip(),
                         "character_class": character_class,
-                        "species": species,
+                        "species": final_species,
                         "level": level,
                         "max_hp": max_hp,
                         "current_hp": max_hp,
