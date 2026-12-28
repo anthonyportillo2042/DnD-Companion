@@ -14,7 +14,6 @@ def get_connection():
     return conn
 
 
-
 def initialize_database():
     conn = get_connection()
 
@@ -58,6 +57,7 @@ def initialize_database():
             ALTER TABLE characters
             ADD COLUMN saving_throw_proficiencies TEXT NOT NULL DEFAULT '[]'
         """)
+
     if "temp_hp" not in columns:
         conn.execute("""
             ALTER TABLE characters
@@ -81,11 +81,12 @@ def initialize_database():
             ALTER TABLE characters
             ADD COLUMN conditions TEXT NOT NULL DEFAULT '[]'
         """)
+
     if "portrait" not in columns:
         conn.execute("""
             ALTER TABLE characters
             ADD COLUMN portrait TEXT
-        """)    
+        """)
 
     # Shared spell library
     conn.execute("""
@@ -102,9 +103,24 @@ def initialize_database():
             damage TEXT,
             saving_throw TEXT,
             ruleset TEXT NOT NULL,
-            source_type TEXT NOT NULL
+            source_type TEXT NOT NULL,
+            sound_file TEXT
         )
     """)
+
+    # Upgrade older spell databases
+    spell_columns = [
+        row["name"]
+        for row in conn.execute(
+            "PRAGMA table_info(spells)"
+        ).fetchall()
+    ]
+
+    if "sound_file" not in spell_columns:
+        conn.execute("""
+            ALTER TABLE spells
+            ADD COLUMN sound_file TEXT
+        """)
 
     # Individual character spellbooks
     conn.execute("""
@@ -124,7 +140,8 @@ def initialize_database():
                 ON DELETE CASCADE
         )
     """)
-# Character spell slot tracking
+
+    # Character spell slot tracking
     conn.execute("""
         CREATE TABLE IF NOT EXISTS character_spell_slots (
             character_id INTEGER NOT NULL,
@@ -139,6 +156,7 @@ def initialize_database():
                 ON DELETE CASCADE
         )
     """)
+
     conn.commit()
     conn.close()
 
@@ -184,7 +202,6 @@ def get_character(character_id):
     conn.close()
 
     return character
-
 
 
 def update_character(character_id, character):
@@ -252,6 +269,7 @@ def delete_character(character_id):
     conn.commit()
     conn.close()
 
+
 def calculate_modifier(score):
     return (score - 10) // 2
 
@@ -259,22 +277,23 @@ def calculate_modifier(score):
 def calculate_proficiency_bonus(level):
     return 2 + (level - 1) // 4
 
- 
+
 def create_spell(spell):
     conn = get_connection()
+    spell_data = {**spell, "sound_file": spell.get("sound_file")}
 
     cursor = conn.execute("""
         INSERT INTO spells (
             name, level, school, casting_time, spell_range,
             components, duration, description, damage,
-            saving_throw, ruleset, source_type
+            saving_throw, ruleset, source_type, sound_file
         )
         VALUES (
             :name, :level, :school, :casting_time, :spell_range,
             :components, :duration, :description, :damage,
-            :saving_throw, :ruleset, :source_type
+            :saving_throw, :ruleset, :source_type, :sound_file
         )
-    """, spell)
+    """, spell_data)
 
     spell_id = cursor.lastrowid
 
@@ -363,6 +382,8 @@ def remove_spell_from_character(character_id, spell_id):
 
     conn.commit()
     conn.close()
+
+
 def delete_spell(spell_id):
     conn = get_connection()
 
@@ -380,6 +401,8 @@ def delete_spell(spell_id):
 
     conn.commit()
     conn.close()
+
+
 def spell_exists(name, ruleset, exclude_id=None):
     conn = get_connection()
 
@@ -403,23 +426,56 @@ def spell_exists(name, ruleset, exclude_id=None):
 
 def update_spell(spell_id, spell):
     conn = get_connection()
+    spell_data = {**spell, "id": spell_id}
+
+    if "sound_file" in spell_data:
+        conn.execute("""
+            UPDATE spells
+            SET name = :name,
+                level = :level,
+                school = :school,
+                casting_time = :casting_time,
+                spell_range = :spell_range,
+                components = :components,
+                duration = :duration,
+                description = :description,
+                damage = :damage,
+                saving_throw = :saving_throw,
+                ruleset = :ruleset,
+                source_type = :source_type,
+                sound_file = :sound_file
+            WHERE id = :id
+        """, spell_data)
+    else:
+        conn.execute("""
+            UPDATE spells
+            SET name = :name,
+                level = :level,
+                school = :school,
+                casting_time = :casting_time,
+                spell_range = :spell_range,
+                components = :components,
+                duration = :duration,
+                description = :description,
+                damage = :damage,
+                saving_throw = :saving_throw,
+                ruleset = :ruleset,
+                source_type = :source_type
+            WHERE id = :id
+        """, spell_data)
+
+    conn.commit()
+    conn.close()
+
+
+def update_spell_sound(spell_id, sound_file):
+    conn = get_connection()
 
     conn.execute("""
         UPDATE spells
-        SET name = :name,
-            level = :level,
-            school = :school,
-            casting_time = :casting_time,
-            spell_range = :spell_range,
-            components = :components,
-            duration = :duration,
-            description = :description,
-            damage = :damage,
-            saving_throw = :saving_throw,
-            ruleset = :ruleset,
-            source_type = :source_type
-        WHERE id = :id
-    """, {**spell, "id": spell_id})
+        SET sound_file = ?
+        WHERE id = ?
+    """, (sound_file, spell_id))
 
     conn.commit()
     conn.close()
@@ -568,6 +624,7 @@ def reset_spell_slots(character_id):
     conn.commit()
     conn.close()
 
+
 SPELLCASTING_ABILITIES = {
     "Bard": "charisma",
     "Cleric": "wisdom",
@@ -691,6 +748,8 @@ def take_short_rest(character_id, healing=0):
 
     conn.commit()
     conn.close()
+
+
 def update_character_portrait(character_id, portrait_data):
     conn = get_connection()
 
