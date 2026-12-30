@@ -2,6 +2,8 @@ import base64
 import html
 import io
 import json
+import os
+import shutil
 from pathlib import Path
 
 import streamlit as st
@@ -59,7 +61,16 @@ from database.db import (
 # -------------------------
 # CONSTANTS & CONFIG
 # -------------------------
-SOUNDS_DIR = Path(__file__).parent / "sounds"
+REPO_SOUNDS_DIR = Path(__file__).parent / "sounds"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).parent)))
+SOUNDS_DIR = DATA_DIR / "sounds"
+SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
+
+if SOUNDS_DIR != REPO_SOUNDS_DIR and REPO_SOUNDS_DIR.exists():
+    for clip in REPO_SOUNDS_DIR.iterdir():
+        dest = SOUNDS_DIR / clip.name
+        if clip.is_file() and not dest.exists():
+            shutil.copy2(clip, dest)
 
 SPELL_SOUND_RULES = [
     (["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor"], "fire.mp3"),

@@ -2,9 +2,17 @@ import json
 import sqlite3
 from pathlib import Path
 
-# Keep the database in the main project folder
+import os
+import shutil
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATABASE_PATH = BASE_DIR / "dnd_companion.db"
+REPO_DB_PATH = BASE_DIR / "dnd_companion.db"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR)))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATABASE_PATH = DATA_DIR / "dnd_companion.db"
+
+if DATA_DIR != BASE_DIR and not DATABASE_PATH.exists() and REPO_DB_PATH.exists():
+    shutil.copy2(REPO_DB_PATH, DATABASE_PATH)
 
 
 def get_connection():
