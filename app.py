@@ -3,6 +3,7 @@ import html
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -72,14 +73,6 @@ if SOUNDS_DIR != REPO_SOUNDS_DIR and REPO_SOUNDS_DIR.exists():
         if clip.is_file() and not dest.exists():
             shutil.copy2(clip, dest)
 
-SPELL_SOUND_RULES = [
-    (["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor"], "fire.mp3"),
-    (["zap", "lightning", "shock", "thunder", "volt", "spark", "jolt"], "zap.mp3"),
-    (["heal", "cure", "restore", "mending", "revive"], "heal.mp3"),
-    (["ice", "frost", "cold", "freeze", "chill", "blizzard"], "ice.mp3"),
-    (["necrotic", "shadow", "death", "blight", "curse"], "necrotic.mp3"),
-]
-
 MIME_TYPES = {
     ".mp3": "audio/mpeg",
     ".wav": "audio/wav",
@@ -87,13 +80,20 @@ MIME_TYPES = {
 }
 
 ELEMENT_RULES = [
-    ("necrotic", ["necrotic", "shadow", "death", "blight", "curse", "wither", "soul", "chill touch"]),
-    ("radiant", ["radiant", "holy", "sacred", "sun", "dawn", "smite", "divine", "starlight"]),
-    ("heal", ["heal", "cure", "restore", "mending", "revive", "regenerate"]),
-    ("acid", ["acid", "poison", "venom", "toxic", "corrosion"]),
-    ("lightning", ["zap", "lightning", "shock", "thunder", "volt", "spark", "jolt", "electric", "storm"]),
-    ("ice", ["ice", "frost", "cold", "freeze", "chill", "blizzard", "snow", "glacial", "sleet"]),
-    ("fire", ["fireball", "firebolt", "fire", "flame", "burn", "inferno", "meteor", "ember", "lava", "magma"]),
+    ("necrotic", ["necrotic", "shadow", "death", "blight", "curse", "wither", "chill touch"]),
+    ("radiant", ["radiant", "holy", "sacred", "sun", "dawn", "smite", "divine"]),
+    ("psychic", ["psychic", "mind", "mockery", "whisper"]),
+    ("force", ["force", "magic missile", "eldritch"]),
+    ("thunder", ["thunder", "sonic", "shatter"]),
+    ("lightning", ["zap", "lightning", "shock", "volt", "spark", "electric", "storm"]),
+    ("poison", ["poison", "venom", "toxic"]),
+    ("acid", ["acid", "corros"]),
+    ("ice", ["ice", "frost", "cold", "freez", "chill", "blizzard"]),
+    ("fire", ["fire", "flame", "burn", "inferno", "meteor", "ember", "lava"]),
+    ("heal", ["heal", "cure", "restor", "mending", "revive"]),
+    ("slashing", ["slashing", "sword", "axe", "scimitar", "blade"]),
+    ("piercing", ["piercing", "bow", "longbow", "shortbow", "crossbow", "dagger", "spear", "rapier", "arrow"]),
+    ("blunt", ["bludgeoning", "blunt", "hammer", "warhammer", "mace", "club", "maul", "flail"]),
 ]
 
 ELEMENT_PALETTES = {
@@ -656,31 +656,22 @@ def build_item_detail_html(description, image_data=None, alt_text="Item image", 
     return f'<div class="item-detail">{img_html}<div class="item-desc">{desc_html}</div></div>'
 
 
-def pick_spell_sound(spell):
-    spell_dict = dict(spell)
-
-    # 1. Exact sound saved in database/db.py
-    custom_sound = spell_dict.get("sound_file")
-    if custom_sound:
-        path = SOUNDS_DIR / custom_sound
+def find_sound(stem):
+    for ext in MIME_TYPES:
+        path = SOUNDS_DIR / f"{stem}{ext}"
         if path.exists():
             return path
+    return None
 
-    # 2. Keyword auto-match
-    text = (
-        f'{spell_dict.get("name") or ""} '
-        f'{spell_dict.get("damage") or ""} '
-        f'{spell_dict.get("school") or ""}'
-    ).lower()
-    for keywords, filename in SPELL_SOUND_RULES:
-        if any(word in text for word in keywords):
-            path = SOUNDS_DIR / filename
-            if path.exists():
-                return path
 
-    # 3. Default fallback
-    fallback = SOUNDS_DIR / "magic_default.mp3"
-    return fallback if fallback.exists() else None
+def pick_spell_sound(spell):
+    custom = dict(spell).get("sound_file")
+    if custom and (SOUNDS_DIR / custom).exists():
+        return SOUNDS_DIR / custom
+    element = detect_spell_element(spell)
+    stem = "zap" if element == "lightning" else element
+    backup = {"earth": "blunt", "wind": "thunder"}.get(element, "magic_default")
+    return find_sound(stem) or find_sound(backup) or find_sound("magic") or find_sound("magic_default")
 
 
 def queue_spell_sound(spell):
@@ -715,21 +706,31 @@ def save_uploaded_sound(uploaded_file):
     return filename
 
 
-def detect_spell_element(spell):
-    spell_dict = dict(spell)
-    custom_sound = (spell_dict.get("sound_file") or "").lower()
-    damage_text = (spell_dict.get("damage") or "").lower()
-    name_school = f'{spell_dict.get("name") or ""} {spell_dict.get("school") or ""}'.lower()
+NAME_RULES = [
+    ("ice", r"\b(ice|frost|freez|cold|chill(?!\w* touch)|blizzard|sleet|snow)"),
+    ("earth", r"\b(earth|stone|rock|quake|mud|sand)"),
+    ("wind", r"\b(wind\b|gust|whirlwind|air\b)"),
+]
 
-    # Check custom sound filename & damage type first so e.g. Juicer (zap.mp3) -> lightning
-    # and Sacred Flame (radiant damage) -> radiant
-    for source in (custom_sound, damage_text, name_school):
-        if not source:
-            continue
-        for element, keywords in ELEMENT_RULES:
-            if any(word in source for word in keywords):
+
+def detect_spell_element(spell):
+    d = dict(spell)
+    name = (d.get("name") or "").lower()
+    sound = (d.get("sound_file") or "").lower().replace("_", " ")
+
+    def keyword(text):
+        for element, words in ELEMENT_RULES:
+            if any(re.search(rf"\b{re.escape(w)}", text) for w in words):
                 return element
-    return "arcane"
+
+    by_name = next((e for e, pattern in NAME_RULES if re.search(pattern, name)), None)
+    return (keyword(sound) or by_name or keyword((d.get("damage") or "").lower())
+            or keyword(f'{name} {(d.get("school") or "").lower()}') or "arcane")
+
+
+def use_attack(attack, btn_key):
+    st.session_state["success_message"] = f'Used {attack["name"]}!'
+    trigger_spell_cast({"name": attack["name"], "damage": attack.get("damage_type")}, btn_key)
 
 
 def queue_spell_fx(spell, btn_key):
@@ -744,6 +745,31 @@ def queue_spell_fx(spell, btn_key):
 def trigger_spell_cast(spell, btn_key):
     queue_spell_sound(spell)
     queue_spell_fx(spell, btn_key)
+
+
+def make_palette(main, light, dark, mode="pulse", angle=None):
+    sheen = (
+        f"linear-gradient({angle}deg, transparent 42%, {light} 50%, {main} 54%, transparent 62%)"
+        if angle is not None
+        else f"radial-gradient(circle at center, {light}, transparent 75%)"
+    )
+    return {"border": main, "glow1": light, "glow2": main, "glow3": dark,
+            "ring": main, "sheen": sheen, "mode": mode, "duration": "0.9s"}
+
+
+ELEMENT_PALETTES.update({
+    "force": make_palette("#c44dff", "#f0c2ff", "#6b1f99"),
+    "psychic": make_palette("#ff4fa8", "#ffc4e1", "#8a1858"),
+    "poison": make_palette("#7fae1f", "#d8f26a", "#3d5708"),
+    "thunder": make_palette("#5b7cff", "#dfe6ff", "#22358f", "strike", 90),
+    "slashing": make_palette("#c9d1d9", "#ffffff", "#7a1f1f", "strike", 135),
+    "piercing": make_palette("#d9b36c", "#fff3d1", "#6e4a1c", "strike", 90),
+    "blunt": make_palette("#a8896a", "#f1dfc8", "#4a2e1b", "strike", 180),
+})
+
+
+ELEMENT_PALETTES["earth"] = make_palette("#8b6b3d", "#d9bd86", "#3f2c14", "strike", 180)
+ELEMENT_PALETTES["wind"] = make_palette("#8fd6c4", "#effffb", "#3d7f72", "ice", 115)
 
 
 def build_cast_fx_css(btn_key, element, nonce):
@@ -805,7 +831,24 @@ def build_cast_fx_css(btn_key, element, nonce):
                 100% {{ opacity: 0; background-position: -180% 0%; }}
             }}
         """
-    else:  # pulse (heal, radiant, necrotic, acid)
+    elif mode == "strike":
+        btn_kf = f"""
+            @keyframes fx_btn_{nonce} {{
+                0%   {{ transform: translateX(0); }}
+                15%  {{ transform: translateX(-5px) rotate(-2deg); box-shadow: 0 0 16px {p['glow1']}; }}
+                30%  {{ transform: translateX(5px) rotate(2deg); border-color: {p['glow2']}; }}
+                50%  {{ transform: translateX(-2px); box-shadow: 0 0 10px {p['glow3']}; }}
+                100% {{ transform: translateX(0); box-shadow: none; }}
+            }}
+        """
+        sheen_kf = f"""
+            @keyframes fx_sheen_{nonce} {{
+                0%   {{ opacity: 1; background-position: 180% 0%; }}
+                70%  {{ opacity: 1; }}
+                100% {{ opacity: 0; background-position: -80% 0%; }}
+            }}
+        """
+    else:  # pulse
         btn_kf = f"""
             @keyframes fx_btn_{nonce} {{
                 0%   {{ opacity: 1; border-color: {p['border']}; box-shadow: 0 0 6px {p['glow2']}; }}
@@ -823,7 +866,7 @@ def build_cast_fx_css(btn_key, element, nonce):
             }}
         """
 
-    sheen_size = "250% 100%" if mode == "ice" else ("100% 180%" if mode == "fire" else "100% 100%")
+    sheen_size = "250% 100%" if mode in ("ice", "strike") else ("100% 180%" if mode == "fire" else "100% 100%")
 
     return (
         "<style>"
@@ -863,6 +906,30 @@ def build_cast_fx_css(btn_key, element, nonce):
         f"  animation: fx_ring_{nonce} {dur} ease-out 1;"
         f"}}"
         "</style>"
+    )
+
+
+ELEMENT_PALETTES["necrotic"] = make_palette("#6e6e6e", "#c4c4c4", "#000000")
+ELEMENT_PALETTES["poison"] = make_palette("#8a2be2", "#d3a6ff", "#3b0a63")
+
+FLOATING_ICONS = {"poison": ("\\2620 \\FE0E", "#b45cff"), "heal": ("\\271A", "#2ec474")}
+_base_cast_fx_css = build_cast_fx_css
+
+
+def build_cast_fx_css(btn_key, element, nonce):
+    css = _base_cast_fx_css(btn_key, element, nonce)
+    if element not in FLOATING_ICONS:
+        return css
+    icon, color = FLOATING_ICONS[element]
+    return css + (
+        f"<style>@keyframes fx_icon_{nonce} {{"
+        "0% {opacity:0; transform:translate(-50%, 0) scale(.6);}"
+        "25% {opacity:1;}"
+        "100% {opacity:0; transform:translate(-50%, -48px) scale(1.5);}}"
+        f".st-key-{btn_key} {{position:relative; overflow:visible !important;}}"
+        f".st-key-{btn_key}::after {{content:'{icon}'; position:absolute; left:50%; top:0;"
+        f"z-index:20; pointer-events:none; font-size:1.7rem; color:{color}; opacity:0;"
+        f"text-shadow:0 0 10px {color}; animation:fx_icon_{nonce} 1.3s ease-out 1;}}</style>"
     )
 
 
@@ -961,6 +1028,48 @@ def render_pending_feedback(key_prefix):
 # -------------------------
 # DIALOGS
 # -------------------------
+@st.dialog("Edit spell", width="large")
+def open_spell_dialog(spell):
+    sp = dict(spell)
+    sid = sp["id"]
+
+    def pick(label, options, value):
+        return st.selectbox(label, options, index=options.index(value) if value in options else 0)
+
+    with st.form(f"dlg_spell_{sid}", border=False):
+        name = st.text_input("Spell name", sp["name"])
+        level = pick("Level (0 is a cantrip)", list(range(10)), sp["level"])
+        school = pick("School", SPELL_SCHOOLS, sp["school"])
+        fields = {key: st.text_input(label, sp.get(key) or "") for key, label in (
+            ("casting_time", "Casting time"), ("spell_range", "Range"), ("components", "Components"),
+            ("duration", "Duration"), ("damage", "Damage"), ("saving_throw", "Saving throw"))}
+        desc = st.text_area("Description", sp["description"], height=200)
+        ruleset = pick("Ruleset", SPELL_RULESETS, sp["ruleset"])
+        source = pick("Source", SPELL_SOURCES, sp["source_type"])
+        sounds = [""] + list_sound_files()
+        sound = st.selectbox("Sound (blank is automatic)", sounds,
+                             index=sounds.index(sp["sound_file"]) if sp.get("sound_file") in sounds else 0)
+        upload = st.file_uploader("Or upload a new sound", type=["mp3", "wav", "ogg"])
+        if st.form_submit_button("Save changes", type="primary"):
+            clean = name.strip()
+            if not clean or not desc.strip():
+                st.error("Enter a name and a description.")
+            elif spell_exists(clean, ruleset, exclude_id=sid):
+                st.error(f"{clean} ({ruleset}) already exists.")
+            else:
+                update_spell(sid, {**fields, "name": clean, "level": level, "school": school,
+                                   "description": desc, "ruleset": ruleset, "source_type": source,
+                                   "sound_file": save_uploaded_sound(upload) if upload else (sound or None)})
+                st.session_state["success_message"] = f"Saved {clean}."
+                st.rerun()
+
+    if st.checkbox("Delete this spell from every spellbook", key=f"dlg_confirm_{sid}"):
+        if st.button("Delete spell", key=f"dlg_delete_{sid}"):
+            delete_spell(sid)
+            st.session_state["success_message"] = f"Deleted {sp['name']}."
+            st.rerun()
+
+
 @st.dialog("Update Character Portrait", width="large")
 def open_portrait_dialog(char_id, current_portrait):
     uploaded = st.file_uploader(
@@ -1049,13 +1158,27 @@ def open_attack_dialog(char_id, attack=None):
                 placeholder="e.g., +5, DC 14 DEX, Auto",
                 key=f"{prefix}_bonus",
             )
+        old_dice, old_type = re.match(
+            r"^\s*((?:\d*d\d+|\d+)(?:\s*[+-]\s*(?:\d*d\d+|\d+))*)?\s*(.*)$",
+            atk_dict.get("damage_type") or "",
+        ).groups()
+        types = ["None", "Slashing", "Piercing", "Bludgeoning", "Acid", "Cold", "Fire", "Force",
+                 "Lightning", "Necrotic", "Poison", "Psychic", "Radiant", "Thunder", "Other"]
+        match = old_type.strip().title()
+        chosen = match if match in types else ("Other" if match else "None")
+
         with r4:
-            a_dmg = st.text_input(
-                "Damage / Type",
-                value=atk_dict.get("damage_type", ""),
-                placeholder="e.g., 1d8+3 slashing, 1d4+1 force",
-                key=f"{prefix}_dmg",
-            )
+            dice = st.text_input("Damage", value=old_dice or "", placeholder="e.g., 1d4+3", key=f"{prefix}_dice")
+
+        t1, t2 = st.columns(2)
+        with t1:
+            d_type = st.selectbox("Damage type", types, index=types.index(chosen), key=f"{prefix}_dtype")
+        with t2:
+            other = st.text_input("If Other, type it here", value=old_type if chosen == "Other" else "",
+                                  key=f"{prefix}_other")
+
+        extra = other.strip() if d_type == "Other" else ("" if d_type == "None" else d_type.lower())
+        a_dmg = f"{(dice or '').strip()} {extra}".strip()
 
         a_desc = st.text_area(
             "Description / Backstory / Charges (optional)",
@@ -1334,7 +1457,7 @@ def open_treasure_dialog(char_id, item=None):
 st.set_page_config(
     page_title="D&D Companion",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown("""
@@ -2355,7 +2478,7 @@ st.markdown("""
             }
         }
     </style>
-""", unsafe_allow_html=True)
+""".replace("%232b180c", "%238c6f45" if st.session_state.get("dark_mode") else "%232b180c"), unsafe_allow_html=True)
 
 @st.cache_resource
 def ensure_db_ready():
@@ -2390,12 +2513,71 @@ if characters:
     )
     character = get_character(selected_id)
 
-page = st.sidebar.radio(
-    "Pages",
-    ["Character Sheet", "Spellbook", "Treasure", "Backstory & Notes", "Spell Library", "Manage Characters"],
-)
+def open_subpage(name):
+    st.session_state["subpage"] = name
 
-st.sidebar.toggle("Spell SFX", value=True, key="sfx_enabled")
+
+nav = st.sidebar.radio(
+    "Pages",
+    ["Character Sheet", "Spell Library", "Manage Characters", "Page Settings"],
+    key="nav",
+    on_change=open_subpage,
+    args=(None,),
+)
+page = st.session_state.get("subpage") or nav
+
+st.session_state.setdefault("sfx_enabled", True)
+st.session_state.setdefault("dark_mode", False)
+
+st.markdown("""<style>
+[data-testid="stHorizontalBlock"]:has([class*="st-key-add_atk_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:not(:first-child),
+[data-testid="stHorizontalBlock"]:has([class*="st-key-add_eq_btn_"]):not(:has([data-testid="stHorizontalBlock"])) > [data-testid="stColumn"]:not(:first-child) {
+    flex: 0 0 auto !important; width: auto !important; min-width: 0 !important;
+}
+[class*="st-key-coinrow_"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 4px !important; }
+[class*="st-key-coinrow_"] [data-testid="stColumn"] { min-width: 0 !important; }
+[class*="st-key-coinrow_"] [data-testid="stNumberInput"] button { display: none !important; }
+.stApp [class*="st-key-open_sb_"] button {
+    min-height: 3rem !important; background-color: #7a1f1f !important; border: 2px solid #d9b36c !important;
+}
+.stApp [class*="st-key-open_sb_"] button p { color: #fff3d1 !important; font-size: 1.05rem !important; font-weight: 700 !important; }
+</style>""", unsafe_allow_html=True)
+
+if st.session_state["dark_mode"]:
+    st.markdown("""<style>
+.stApp { background: #17120e !important; }
+[data-testid="stSidebar"] { background: #211a14 !important; }
+.block-container { background-color: #1f1812 !important; border-color: #8c6f45 !important; outline-color: #8c6f45 !important; }
+.stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp summary,
+[role="dialog"] p, [role="dialog"] label,
+.char-title, .sb-title, .section-heading, .lang-heading, .lang-pill, .hp-val, .stat-val,
+.ability-card, .ability-mod, .sheet-row, .sheet-row.is-prof, .sheet-badge,
+.sheet-row.is-prof .sheet-badge, .ft-body, .slot-info { color: #ecdcb8 !important; }
+.char-subtitle, .sb-subtitle, .stat-label, .ability-label, .section-hint,
+.item-stat-line, .atk-cols-hint, .ft-empty { color: #bfa77a !important; }
+.sheet-row.is-prof { background: rgba(214,106,90,0.18) !important; border-left-color: #d66a5a !important; }
+.prof-star, .pip-full { color: #e07a68 !important; }
+.pip-empty { color: #8c7a5c !important; }
+.stApp button, [role="dialog"] button, [role="dialog"], [data-testid="stExpander"] summary,
+[data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="textarea"],
+[data-baseweb="select"] > div, [data-baseweb="popover"] ul, .stApp input, .stApp textarea,
+[data-testid="stFileUploaderDropzone"], .cond-popover-inner {
+    background-color: #2b2219 !important; color: #ecdcb8 !important;
+}
+[data-baseweb="popover"] li, .cond-popover-inner, .cond-popover-title { color: #ecdcb8 !important; }
+.cond-chip, .cond-src { color: #f0a294 !important; }
+[data-testid="stDataFrame"] { filter: invert(0.9) hue-rotate(180deg) sepia(0.25); }
+[data-testid="stAlertContainer"], [data-testid="stAlert"] > div {
+    background-color: #2b2219 !important; border: 1px solid #8c6f45 !important;
+}
+[data-testid="stAlert"] p, [data-testid="stAlert"] strong { color: #ecdcb8 !important; }
+.section-heading, .sheet-row, .stat-grid, .spell-stat-grid, .stat-box, .ability-grid,
+.ability-card, .skills-col, .lang-row, .item-stat-line, .ft-col, hr,
+[class*="st-key-cs_"], .st-key-sb_slots_col { border-color: rgba(191,167,122,0.28) !important; }
+</style>""", unsafe_allow_html=True)
+
+if st.session_state.get("subpage"):
+    st.button("Back to character sheet", key="back_btn", on_click=open_subpage, args=(None,))
 
 # -------------------------
 # PAGE 1: CHARACTER SHEET (COMPACT 1-SCREEN LAYOUT)
@@ -2805,12 +2987,16 @@ if page == "Character Sheet":
                         update_character_details(selected_id, f_lang, f_ft, "")
                         st.session_state["success_message"] = "Languages, features & traits saved!"
                         st.rerun()
+        st.button("Backstory & Notes", key=f"open_bs_{selected_id}", on_click=open_subpage, args=("Backstory & Notes",))
+
         # --- ATTACKS & SPELLCASTING + EQUIPMENT / CURRENCY ---
         st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
         col_atk, col_eq = st.columns([1.05, 1.15])
 
         with col_atk:
             with st.container(key="cs_atk_col"):
+                st.button("Open Spellbook", key=f"open_sb_{selected_id}", type="primary",
+                          use_container_width=True, on_click=open_subpage, args=("Spellbook",))
                 ah_l, ah_r = st.columns([2.6, 1], vertical_alignment="center")
                 with ah_l:
                     st.markdown(
@@ -2848,12 +3034,20 @@ if page == "Character Sheet":
                                 f'{build_item_detail_html(atk_d.get("description"), atk_d.get("image_data"), atk_d["name"], "No backstory or extra notes yet.")}',
                                 unsafe_allow_html=True,
                             )
-                            if st.button("Edit", key=f"edit_atk_{selected_id}_{atk_d['id']}"):
-                                open_attack_dialog(selected_id, atk_d)
+                            use_col, edit_col = st.columns(2)
+                            with use_col:
+                                use_key = f"use_atk_{selected_id}_{atk_d['id']}"
+                                st.button("Use", key=use_key, type="primary", use_container_width=True,
+                                          on_click=use_attack, args=(atk_d, use_key))
+                            with edit_col:
+                                if st.button("Edit", key=f"edit_atk_{selected_id}_{atk_d['id']}", use_container_width=True):
+                                    open_attack_dialog(selected_id, atk_d)
 
         with col_eq:
             with st.container(key="cs_eq_col"):
-                eh_l, eh_r = st.columns([2.6, 1], vertical_alignment="center")
+                eh_l, eh_tr, eh_r = st.columns([2.2, 1, 0.8], vertical_alignment="center")
+                with eh_tr:
+                    st.button("Treasure", key=f"open_tr_{selected_id}", on_click=open_subpage, args=("Treasure",))
                 with eh_l:
                     st.markdown(
                         '<div class="section-heading no-rule"><span>Equipment</span></div>',
@@ -2863,33 +3057,7 @@ if page == "Character Sheet":
                     if st.button("+ Add", key=f"add_eq_btn_{selected_id}", use_container_width=False):
                         open_equipment_dialog(selected_id)
 
-                cur_col, item_col = st.columns([0.29, 0.71])
-
-                with cur_col:
-                    with st.container(key="cs_eq_cur_col"):
-                        with st.form(f"currency_form_{selected_id}", border=False):
-                            with st.container(key=f"eq_coins_{selected_id}"):
-                                coin_inputs = {}
-                                for coin_key, coin_lbl in CURRENCIES:
-                                    coin_inputs[coin_key] = st.number_input(
-                                        coin_lbl,
-                                        min_value=0,
-                                        max_value=9999999,
-                                        value=int(char_dict.get(coin_key) or 0),
-                                        step=1,
-                                        key=f"coin_{coin_key}_{selected_id}",
-                                    )
-                            if st.form_submit_button("Save Coins", use_container_width=True):
-                                update_character_currency(
-                                    selected_id,
-                                    coin_inputs["cp"],
-                                    coin_inputs["sp"],
-                                    coin_inputs["ep"],
-                                    coin_inputs["gp"],
-                                    coin_inputs["pp"],
-                                )
-                                st.session_state["success_message"] = "Currency updated!"
-                                st.rerun()
+                item_col = st.container()
 
                 with item_col:
                     equipment = get_character_equipment(selected_id)
@@ -2915,6 +3083,23 @@ if page == "Character Sheet":
                                 )
                                 if st.button("Edit", key=f"edit_eq_{selected_id}_{item_d['id']}"):
                                     open_equipment_dialog(selected_id, item_d)
+
+                owned = [f"{int(char_dict.get(k) or 0)} {k}" for k, _ in CURRENCIES if char_dict.get(k)]
+                with st.expander("Coins: " + (", ".join(owned) or "none")):
+                    with st.form(f"currency_form_{selected_id}", border=False):
+                        with st.container(key=f"coinrow_{selected_id}"):
+                            coin_inputs = {}
+                            for col, (coin_key, coin_lbl) in zip(st.columns(5), CURRENCIES):
+                                with col:
+                                    coin_inputs[coin_key] = st.number_input(
+                                        coin_lbl, min_value=0, max_value=9999999,
+                                        value=int(char_dict.get(coin_key) or 0), step=1,
+                                        key=f"coin_{coin_key}_{selected_id}",
+                                    )
+                        if st.form_submit_button("Save coins"):
+                            update_character_currency(selected_id, *[coin_inputs[k] for k, _ in CURRENCIES])
+                            st.session_state["success_message"] = "Currency updated!"
+                            st.rerun()
 
 # -------------------------
 # PAGE 2: SPELLBOOK (COMPACT ACTIVE CASTING)
@@ -3363,10 +3548,9 @@ elif page == "Spell Library":
     sound_files = list_sound_files()
     up_nonce = st.session_state.get("sfx_upload_nonce", 0)
 
-    tab_browse, tab_create, tab_manage = st.tabs([
+    tab_browse, tab_create = st.tabs([
         f"Browse Library ({len(all_spells)})",
         "Create Custom Spell",
-        "Edit / Delete Spells",
     ])
 
     with tab_browse:
@@ -3374,48 +3558,60 @@ elif page == "Spell Library":
         with f1:
             search = st.text_input("Search by name", key="lib_search", placeholder="Type a spell name...")
         with f2:
-            level_filter = st.selectbox(
-                "Level",
-                ["All Levels", "Cantrip"] + [f"Level {l}" for l in range(1, 10)],
-                key="lib_lvl_filter",
-            )
+            school = st.selectbox("School", ["All schools"] + SPELL_SCHOOLS, key="lib_school")
 
-        filtered_spells = [
+        level = st.radio(
+            "Level", ["All"] + list(range(10)), horizontal=True, key="lib_level",
+            format_func=lambda l: l if l == "All" else ("Cantrip" if l == 0 else f"Level {l}"),
+        )
+        shown = [
             s for s in all_spells
-            if search.lower() in s["name"].lower()
-            and (
-                level_filter == "All Levels"
-                or (level_filter == "Cantrip" and s["level"] == 0)
-                or (level_filter.startswith("Level") and s["level"] == int(level_filter.split()[1]))
-            )
+            if search.strip().lower() in s["name"].lower()
+            and (school == "All schools" or s["school"] == school)
+            and (level == "All" or s["level"] == level)
         ]
 
-        char_spell_ids = {s["id"] for s in get_character_spells(selected_id)} if selected_id else set()
-
-        if not filtered_spells:
-            st.info("No spells match your filter.")
+        if not shown:
+            st.info("No spells match your filters.")
         else:
-            for spell in filtered_spells:
-                lvl_lbl = "Cantrip" if spell["level"] == 0 else f'Level {spell["level"]}'
-                custom_sfx = dict(spell).get("sound_file")
-                sfx_part = f' · SFX: {custom_sfx}' if custom_sfx else ""
-                with st.expander(f'{spell["name"]} — {lvl_lbl} ({spell["ruleset"]})'):
-                    st.caption(
-                        f'{spell["school"]} · {spell["casting_time"]} · {spell["spell_range"]} '
-                        f'· {spell["components"]} · {spell["duration"]}{sfx_part}'
-                    )
-                    if spell["damage"] or spell["saving_throw"]:
-                        st.write(f'**Damage:** {spell["damage"] or "—"} | **Save:** {spell["saving_throw"] or "—"}')
-                    st.write(spell["description"])
+            st.caption(f"{len(shown)} spells. Tick a row to read it.")
+            event = st.dataframe(
+                [{"Name": s["name"], "Level": s["level"], "School": s["school"],
+                  "Casting time": s["casting_time"], "Range": s["spell_range"],
+                  "Duration": s["duration"], "Components": s["components"].split(" (")[0]}
+                 for s in shown],
+                hide_index=True, on_select="rerun", selection_mode="single-row",
+                key=f"lib_table_{level}_{school}_{search}",
+            )
+            rows = event.selection.rows
+            if rows and rows[0] < len(shown):
+                spell = shown[rows[0]]
+                st.markdown(f"#### {spell['name']}")
+                st.caption(f"{spell['school']} · {spell['casting_time']} · {spell['spell_range']} · "
+                           f"{spell['components']} · {spell['duration']} · {spell['ruleset']}")
+                if spell["damage"] or spell["saving_throw"]:
+                    st.write(f"**Damage:** {spell['damage'] or '—'} | **Save:** {spell['saving_throw'] or '—'}")
+                st.write(spell["description"])
+                test_col, edit_col = st.columns(2)
+                with test_col:
+                    test_key = f"lib_test_{spell['id']}"
+                    st.button("Test sound", key=test_key, on_click=trigger_spell_cast, args=(dict(spell), test_key))
+                with edit_col:
+                    if st.button("Edit or delete", key=f"lib_edit_{spell['id']}"):
+                        open_spell_dialog(spell)
+                if selected_id:
+                    if spell["id"] in {s["id"] for s in get_character_spells(selected_id)}:
+                        st.success(f"Already known by {character['name']}.")
+                    elif st.button(f"Add to {character['name']}", key=f"lib_add_{selected_id}_{spell['id']}"):
+                        add_spell_to_character(selected_id, spell["id"])
+                        st.session_state["success_message"] = f"Added {spell['name']} to {character['name']}."
+                        st.rerun()
 
-                    if selected_id:
-                        if spell["id"] in char_spell_ids:
-                            st.success(f'Already known by {character["name"]}.')
-                        else:
-                            if st.button(f'Add to {character["name"]}', key=f"lib_add_{selected_id}_{spell['id']}"):
-                                add_spell_to_character(selected_id, spell["id"])
-                                st.session_state["success_message"] = f'Added {spell["name"]} to {character["name"]}.'
-                                st.rerun()
+        with st.expander("Sound check"):
+            silent = [x["name"] for x in all_spells
+                      if (p := pick_spell_sound(x)) is None or p.stem in ("magic", "magic_default")]
+            st.write(f"{len(silent)} spells have no specific sound:")
+            st.write(", ".join(silent) or "None")
 
     with tab_create:
         with st.form("create_spell_form"):
@@ -3487,138 +3683,6 @@ elif page == "Spell Library":
                         add_spell_to_character(selected_id, new_id)
                     st.session_state["sfx_upload_nonce"] = up_nonce + 1
                     st.session_state["success_message"] = f'"{clean_name}" saved to library.'
-                    st.rerun()
-
-    with tab_manage:
-        if not all_spells:
-            st.info("No spells in the database yet.")
-        else:
-            spell_options = {
-                f'{s["name"]} ({s["ruleset"]}) — '
-                + ("Cantrip" if s["level"] == 0 else f'Level {s["level"]}'): s["id"]
-                for s in all_spells
-            }
-            sel_label = st.selectbox("Select a spell", list(spell_options.keys()), key="mgmt_spell_sel")
-            sel_spell_id = spell_options[sel_label]
-            sel_spell = next(s for s in all_spells if s["id"] == sel_spell_id)
-
-            current_sound = dict(sel_spell).get("sound_file") or ""
-            preview_path = pick_spell_sound(sel_spell)
-            if current_sound and (SOUNDS_DIR / current_sound).exists():
-                sfx_status = f"Current SFX: **{current_sound}** *(custom)*"
-            elif current_sound:
-                fallback_note = f", falling back to **{preview_path.name}**" if preview_path else ""
-                sfx_status = f"Saved SFX **{current_sound}** is missing from `sounds/`{fallback_note}"
-            elif preview_path:
-                sfx_status = f"Current SFX: **{preview_path.name}** *(auto-matched)*"
-            else:
-                sfx_status = "Current SFX: **None** *(pick or upload one below)*"
-
-            # Preview lives outside the form since Streamlit forms only allow submit buttons
-            pv1, pv2 = st.columns([2.2, 1], vertical_alignment="center")
-            with pv1:
-                st.caption(sfx_status)
-            with pv2:
-                test_key = f"test_sfx_{sel_spell_id}"
-                if st.button(
-                    "Test Sound",
-                    key=test_key,
-                    disabled=(preview_path is None),
-                    use_container_width=True,
-                ):
-                    if not st.session_state.get("sfx_enabled", True):
-                        st.warning("Turn on **Spell SFX** in the sidebar to hear previews.")
-                    else:
-                        trigger_spell_cast(sel_spell, test_key)
-                        st.rerun()
-
-            edit_sound_options = [""] + sound_files
-            if current_sound and current_sound not in edit_sound_options:
-                edit_sound_options.append(current_sound)
-            default_sound_idx = (
-                edit_sound_options.index(current_sound)
-                if current_sound in edit_sound_options
-                else 0
-            )
-
-            with st.form(f"edit_spell_{sel_spell_id}"):
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    e_name = st.text_input("Spell Name", value=sel_spell["name"])
-                    e_lvl = st.selectbox("Level", list(range(10)), index=sel_spell["level"], format_func=lambda l: "Cantrip" if l == 0 else f"Level {l}")
-                    e_school = st.selectbox("School", SPELL_SCHOOLS, index=SPELL_SCHOOLS.index(sel_spell["school"]) if sel_spell["school"] in SPELL_SCHOOLS else 0)
-                with c2:
-                    e_time = st.text_input("Casting Time", value=sel_spell["casting_time"])
-                    e_range = st.text_input("Range", value=sel_spell["spell_range"])
-                    e_comp = st.text_input("Components", value=sel_spell["components"])
-                with c3:
-                    e_dur = st.text_input("Duration", value=sel_spell["duration"])
-                    e_dmg = st.text_input("Damage", value=sel_spell["damage"] or "")
-                    e_save = st.text_input("Saving Throw", value=sel_spell["saving_throw"] or "")
-
-                e_desc = st.text_area("Description", value=sel_spell["description"], height=100)
-                r1, r2 = st.columns(2)
-                with r1:
-                    e_rule = st.selectbox("Ruleset", SPELL_RULESETS, index=SPELL_RULESETS.index(sel_spell["ruleset"]) if sel_spell["ruleset"] in SPELL_RULESETS else 0)
-                with r2:
-                    e_src = st.selectbox("Source", SPELL_SOURCES, index=SPELL_SOURCES.index(sel_spell["source_type"]) if sel_spell["source_type"] in SPELL_SOURCES else 0)
-
-                s1, s2 = st.columns(2)
-                with s1:
-                    e_sound_choice = st.selectbox(
-                        "Sound Effect",
-                        options=edit_sound_options,
-                        index=default_sound_idx,
-                        format_func=lambda f: (
-                            "Auto (match by name/damage)" if f == ""
-                            else (f"{f} (file missing)" if f not in sound_files else f)
-                        ),
-                        key=f"edit_sfx_sel_{sel_spell_id}_{up_nonce}",
-                    )
-                with s2:
-                    e_sound_upload = st.file_uploader(
-                        "Or upload new (.mp3, .wav, .ogg)",
-                        type=["mp3", "wav", "ogg"],
-                        key=f"edit_sfx_up_{sel_spell_id}_{up_nonce}",
-                    )
-                st.caption("Pick **Auto** to fall back to keyword matching, or upload a new clip to add it to `sounds/` and assign it.")
-
-                if st.form_submit_button("Save Spell Changes", type="primary"):
-                    clean_e = e_name.strip()
-                    if not clean_e or not e_desc.strip():
-                        st.error("Spell name and description are required.")
-                    elif spell_exists(clean_e, e_rule, exclude_id=sel_spell_id):
-                        st.error(f'Another "{clean_e}" ({e_rule}) already exists.')
-                    else:
-                        chosen_sound = (
-                            save_uploaded_sound(e_sound_upload)
-                            if e_sound_upload is not None
-                            else (e_sound_choice or None)
-                        )
-                        update_spell(sel_spell_id, {
-                            "name": clean_e,
-                            "level": e_lvl,
-                            "school": e_school,
-                            "casting_time": e_time,
-                            "spell_range": e_range,
-                            "components": e_comp,
-                            "duration": e_dur,
-                            "description": e_desc,
-                            "damage": e_dmg,
-                            "saving_throw": e_save,
-                            "ruleset": e_rule,
-                            "source_type": e_src,
-                            "sound_file": chosen_sound,
-                        })
-                        st.session_state["sfx_upload_nonce"] = up_nonce + 1
-                        st.session_state["success_message"] = f'"{clean_e}" updated.'
-                        st.rerun()
-
-            with st.expander(f'Permanently Delete "{sel_spell["name"]}"'):
-                confirm_del = st.checkbox("Confirm permanent deletion from all spellbooks", key=f"del_sp_{sel_spell_id}")
-                if st.button("Delete Spell", disabled=not confirm_del, type="primary"):
-                    delete_spell(sel_spell_id)
-                    st.session_state["success_message"] = f'"{sel_spell["name"]}" deleted.'
                     st.rerun()
 
 # -------------------------
@@ -3771,6 +3835,15 @@ elif page == "Manage Characters":
                     delete_character(selected_id)
                     st.session_state["success_message"] = f'{character["name"]} was deleted.'
                     st.rerun()
+
+if page == "Page Settings":
+    st.markdown("### Page Settings")
+
+    def save_setting(name):
+        st.session_state[name] = st.session_state[f"_{name}"]
+
+    for name, label in (("sfx_enabled", "Spell SFX"), ("dark_mode", "Dark mode")):
+        st.toggle(label, value=st.session_state[name], key=f"_{name}", on_change=save_setting, args=(name,))
 
 if page != "Spellbook":
     render_pending_feedback("app")
