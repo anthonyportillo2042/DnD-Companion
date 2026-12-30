@@ -24,6 +24,7 @@ def get_connection():
 
 def initialize_database():
     conn = get_connection()
+    conn.execute("PRAGMA journal_mode=WAL;")
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS characters (

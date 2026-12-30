@@ -547,6 +547,29 @@ AUDIO_UNLOCK_HTML = """
 def signed(val):
     return f"+{val}" if val >= 0 else str(val)
 
+def handle_hp_damage(char_id, current_hp, temp_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    if amt > 0:
+        absorbed = min(temp_hp, amt)
+        new_temp = temp_hp - absorbed
+        new_hp = max(0, current_hp - (amt - absorbed))
+        update_combat_hp(char_id, new_hp, new_temp)
+
+
+def handle_hp_heal(char_id, current_hp, max_hp, temp_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    if amt > 0:
+        new_hp = min(max_hp, current_hp + amt)
+        update_combat_hp(char_id, new_hp, temp_hp)
+
+
+def handle_hp_temp(char_id, current_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    update_combat_hp(char_id, current_hp, amt)
+
+
+def handle_conditions_change(char_id):
+    update_conditions(char_id, st.session_state.get(f"conds_{char_id}", []))
 
 def build_condition_badges(active_conditions):
     chips = []
@@ -861,6 +884,29 @@ def handle_cast_spell(char_id, spell_dict, lvl, used_s, max_s, cast_key):
 
 def handle_slot_change(char_id, lvl, new_used):
     update_used_spell_slots(char_id, lvl, new_used)
+def handle_hp_damage(char_id, current_hp, temp_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    if amt > 0:
+        absorbed = min(temp_hp, amt)
+        new_temp = temp_hp - absorbed
+        new_hp = max(0, current_hp - (amt - absorbed))
+        update_combat_hp(char_id, new_hp, new_temp)
+
+
+def handle_hp_heal(char_id, current_hp, max_hp, temp_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    if amt > 0:
+        new_hp = min(max_hp, current_hp + amt)
+        update_combat_hp(char_id, new_hp, temp_hp)
+
+
+def handle_hp_temp(char_id, current_hp):
+    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
+    update_combat_hp(char_id, current_hp, amt)
+
+
+def handle_conditions_change(char_id):
+    update_conditions(char_id, st.session_state.get(f"conds_{char_id}", []))
 
 
 def render_pending_feedback(key_prefix):
@@ -2311,7 +2357,12 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-initialize_database()
+@st.cache_resource
+def ensure_db_ready():
+    initialize_database()
+    return True
+
+ensure_db_ready()
 
 with st.container(key="sfx_unlock_slot"):
     st.iframe(AUDIO_UNLOCK_HTML, height=1, width=1)
@@ -2671,16 +2722,15 @@ if page == "Character Sheet":
 
                 st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
                 st.markdown('<div class="section-heading"><span>Conditions</span></div>', unsafe_allow_html=True)
-                sel_conds = st.multiselect(
+                st.multiselect(
                     "Conditions",
                     options=CONDITIONS,
                     default=[c for c in active_conditions if c in CONDITIONS],
                     label_visibility="collapsed",
                     key=f"conds_{selected_id}",
+                    on_change=handle_conditions_change,
+                    args=(selected_id,),
                 )
-                if set(sel_conds) != set(active_conditions):
-                    update_conditions(selected_id, sel_conds)
-                    st.rerun()
 
                 st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
                 st.markdown(
