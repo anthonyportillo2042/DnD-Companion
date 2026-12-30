@@ -362,8 +362,10 @@ AUDIO_UNLOCK_HTML = """
         win = window;
     }
 
-    if (win.__dndSfxReady) return;
-    win.__dndSfxReady = true;
+    if (win.__dndCleanup) { try { win.__dndCleanup(); } catch (e) {} }
+    win.__dndAudioCtx = null;
+    win.__dndAudioEl = null;
+    win.__dndAudioElUnlocked = false;
     win.__dndLastSfxNonce = -1;
     win.__dndAudioCache = win.__dndAudioCache || {};
 
@@ -467,6 +469,34 @@ AUDIO_UNLOCK_HTML = """
     ["touchend", "mouseup", "click"].forEach((evt) => {
         win.document.addEventListener(evt, unlockAudio, { capture: true, passive: true });
     });
+
+    function resetAudio() {
+        if (win.document.visibilityState !== "visible") return;
+        try { if (win.__dndAudioCtx) win.__dndAudioCtx.close(); } catch (e) {}
+        win.__dndAudioCtx = null;
+        win.__dndAudioEl = null;
+        win.__dndAudioElUnlocked = false;
+    }
+    win.document.addEventListener("visibilitychange", resetAudio);
+    win.addEventListener("pageshow", resetAudio);
+
+    let observer = null;
+    if (win.matchMedia && win.matchMedia("(pointer: coarse)").matches) {
+        const quiet = () => win.document
+            .querySelectorAll('[data-baseweb="select"] input')
+            .forEach((el) => el.setAttribute("inputmode", "none"));
+        observer = new win.MutationObserver(quiet);
+        observer.observe(win.document.body, { childList: true, subtree: true });
+        quiet();
+    }
+
+    win.__dndCleanup = () => {
+        ["touchend", "mouseup", "click"].forEach((evt) =>
+            win.document.removeEventListener(evt, unlockAudio, { capture: true }));
+        win.document.removeEventListener("visibilitychange", resetAudio);
+        win.removeEventListener("pageshow", resetAudio);
+        if (observer) observer.disconnect();
+    };
 
     function base64ToArrayBuffer(b64) {
         const bin = atob(b64);
@@ -951,29 +981,11 @@ def handle_cast_spell(char_id, spell_dict, lvl, used_s, max_s, cast_key):
 
 def handle_slot_change(char_id, lvl, new_used):
     update_used_spell_slots(char_id, lvl, new_used)
-def handle_hp_damage(char_id, current_hp, temp_hp):
-    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
-    if amt > 0:
-        absorbed = min(temp_hp, amt)
-        new_temp = temp_hp - absorbed
-        new_hp = max(0, current_hp - (amt - absorbed))
-        update_combat_hp(char_id, new_hp, new_temp)
-
-
-def handle_hp_heal(char_id, current_hp, max_hp, temp_hp):
-    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
-    if amt > 0:
-        new_hp = min(max_hp, current_hp + amt)
-        update_combat_hp(char_id, new_hp, temp_hp)
-
-
-def handle_hp_temp(char_id, current_hp):
-    amt = st.session_state.get(f"hp_amt_{char_id}", 0)
-    update_combat_hp(char_id, current_hp, amt)
-
-
-def handle_conditions_change(char_id):
-    update_conditions(char_id, st.session_state.get(f"conds_{char_id}", []))
+@st.cache_data(show_spinner=False)
+def get_cached_sound_base64(sound_path, modified_ns, file_size):
+    """Read and encode a sound once; reuse it on subsequent Streamlit reruns."""
+    path = Path(sound_path)
+    return base64.b64encode(path.read_bytes()).decode("ascii")
 
 
 def render_pending_feedback(key_prefix):
@@ -997,7 +1009,9 @@ def render_pending_feedback(key_prefix):
                 stat = sound_path.stat()
                 cache_key = f"{sound_path.name}:{stat.st_size}:{stat.st_mtime_ns}"
                 mime = MIME_TYPES.get(sound_path.suffix.lower(), "audio/mpeg")
-                b64_audio = base64.b64encode(sound_path.read_bytes()).decode("ascii")
+                b64_audio = get_cached_sound_base64(
+                    str(sound_path), stat.st_mtime_ns, stat.st_size
+                )
                 nonce = st.session_state.get("sfx_nonce", 0)
                 sfx_slot.iframe(
                     f"""
@@ -1028,6 +1042,21 @@ def render_pending_feedback(key_prefix):
 # -------------------------
 # DIALOGS
 # -------------------------
+@st.dialog("Coins")
+def open_coins_dialog(char_id):
+    char = dict(get_character(char_id))
+    with st.form(f"coins_dialog_{char_id}", border=False):
+        values = [
+            st.number_input(label, min_value=0, max_value=9999999, step=1,
+                            value=int(char.get(key) or 0), key=f"dlg_coin_{key}_{char_id}")
+            for key, label in CURRENCIES
+        ]
+        if st.form_submit_button("Save coins", type="primary", use_container_width=True):
+            update_character_currency(char_id, *values)
+            st.session_state["success_message"] = "Coins saved."
+            st.rerun()
+
+
 @st.dialog("Edit spell", width="large")
 def open_spell_dialog(spell):
     sp = dict(spell)
@@ -1456,6 +1485,7 @@ def open_treasure_dialog(char_id, item=None):
 # -------------------------
 st.set_page_config(
     page_title="D&D Companion",
+    page_icon=str(Path(__file__).parent / "icon.png"),
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -2536,6 +2566,11 @@ st.markdown("""<style>
 }
 [class*="st-key-coinrow_"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 4px !important; }
 [class*="st-key-coinrow_"] [data-testid="stColumn"] { min-width: 0 !important; }
+.stApp button, .stApp summary, .stApp input { touch-action: manipulation; }
+@media (pointer: coarse) {
+    html body .stApp input, html body .stApp textarea, html body [role="dialog"] input,
+    html body [role="dialog"] textarea, html body [data-baseweb="select"] * { font-size: 16px !important; }
+}
 [class*="st-key-coinrow_"] [data-testid="stNumberInput"] button { display: none !important; }
 .stApp [class*="st-key-open_sb_"] button {
     min-height: 3rem !important; background-color: #7a1f1f !important; border: 2px solid #d9b36c !important;
@@ -2903,16 +2938,17 @@ if page == "Character Sheet":
                             st.rerun()
 
                 st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
-                st.markdown('<div class="section-heading"><span>Conditions</span></div>', unsafe_allow_html=True)
-                st.multiselect(
-                    "Conditions",
-                    options=CONDITIONS,
-                    default=[c for c in active_conditions if c in CONDITIONS],
-                    label_visibility="collapsed",
-                    key=f"conds_{selected_id}",
-                    on_change=handle_conditions_change,
-                    args=(selected_id,),
-                )
+                with st.expander("Conditions"):
+                    st.pills(
+                        "Conditions",
+                        selection_mode="multi",
+                        options=CONDITIONS,
+                        default=[c for c in active_conditions if c in CONDITIONS],
+                        label_visibility="collapsed",
+                        key=f"conds_{selected_id}",
+                        on_change=handle_conditions_change,
+                        args=(selected_id,),
+                    )
 
                 st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
                 st.markdown(
@@ -2946,48 +2982,9 @@ if page == "Character Sheet":
                         st.session_state["success_message"] = f'{character["name"]} completed a Long Rest!'
                         st.rerun()
 
-        # --- LANGUAGES, FEATURES & TRAITS (DYNAMICALLY SIZED) ---
-        raw_languages = char_dict.get("languages") or ""
-        raw_features = (char_dict.get("features") or "").strip()
-        raw_traits = (char_dict.get("traits") or "").strip()
-        raw_ft = "\n\n".join(part for part in (raw_features, raw_traits) if part)
-
-        lang_html = format_languages_html(raw_languages)
-        ft_html = format_multiline_html(raw_ft, "No features or traits added yet.")
-
         st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
-        st.markdown(
-            f'<div class="lang-row">'
-            f'<span class="lang-heading">Languages</span>'
-            f'{lang_html}'
-            f'</div>'
-            f'<div class="section-heading">'
-            f'<span>Features & Traits</span>'
-            f'<span class="section-hint">Class · Subclass · Species · Background · Feats</span>'
-            f'</div>'
-            f'{ft_html}',
-            unsafe_allow_html=True,
-        )
-
-        with st.expander("Edit Languages, Features & Traits"):
-            with st.container(key=f"ft_edit_{selected_id}"):
-                with st.form(f"edit_ft_form_{selected_id}"):
-                    f_lang = st.text_input(
-                        "Languages (comma-separated)",
-                        value=raw_languages,
-                        placeholder="e.g., Common, Elvish, Druidic",
-                    )
-                    f_ft = st.text_area(
-                        "Features & Traits",
-                        value=raw_ft,
-                        height=calc_textarea_height(raw_ft, min_h=120, max_h=460, chars_per_line=90),
-                        placeholder="Class, subclass, species, background, feat abilities, darkvision, senses...",
-                    )
-                    if st.form_submit_button("Save Languages, Features & Traits", type="primary"):
-                        update_character_details(selected_id, f_lang, f_ft, "")
-                        st.session_state["success_message"] = "Languages, features & traits saved!"
-                        st.rerun()
-        st.button("Backstory & Notes", key=f"open_bs_{selected_id}", on_click=open_subpage, args=("Backstory & Notes",))
+        st.button("Open Spellbook", key=f"open_sb_{selected_id}", type="primary",
+                  use_container_width=True, on_click=open_subpage, args=("Spellbook",))
 
         # --- ATTACKS & SPELLCASTING + EQUIPMENT / CURRENCY ---
         st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
@@ -2995,8 +2992,6 @@ if page == "Character Sheet":
 
         with col_atk:
             with st.container(key="cs_atk_col"):
-                st.button("Open Spellbook", key=f"open_sb_{selected_id}", type="primary",
-                          use_container_width=True, on_click=open_subpage, args=("Spellbook",))
                 ah_l, ah_r = st.columns([2.6, 1], vertical_alignment="center")
                 with ah_l:
                     st.markdown(
@@ -3045,7 +3040,10 @@ if page == "Character Sheet":
 
         with col_eq:
             with st.container(key="cs_eq_col"):
-                eh_l, eh_tr, eh_r = st.columns([2.2, 1, 0.8], vertical_alignment="center")
+                eh_l, eh_coin, eh_tr, eh_r = st.columns([1.8, 0.8, 1, 0.8], vertical_alignment="center")
+                with eh_coin:
+                    if st.button("Coins", key=f"open_coins_{selected_id}"):
+                        open_coins_dialog(selected_id)
                 with eh_tr:
                     st.button("Treasure", key=f"open_tr_{selected_id}", on_click=open_subpage, args=("Treasure",))
                 with eh_l:
@@ -3084,22 +3082,48 @@ if page == "Character Sheet":
                                 if st.button("Edit", key=f"edit_eq_{selected_id}_{item_d['id']}"):
                                     open_equipment_dialog(selected_id, item_d)
 
-                owned = [f"{int(char_dict.get(k) or 0)} {k}" for k, _ in CURRENCIES if char_dict.get(k)]
-                with st.expander("Coins: " + (", ".join(owned) or "none")):
-                    with st.form(f"currency_form_{selected_id}", border=False):
-                        with st.container(key=f"coinrow_{selected_id}"):
-                            coin_inputs = {}
-                            for col, (coin_key, coin_lbl) in zip(st.columns(5), CURRENCIES):
-                                with col:
-                                    coin_inputs[coin_key] = st.number_input(
-                                        coin_lbl, min_value=0, max_value=9999999,
-                                        value=int(char_dict.get(coin_key) or 0), step=1,
-                                        key=f"coin_{coin_key}_{selected_id}",
-                                    )
-                        if st.form_submit_button("Save coins"):
-                            update_character_currency(selected_id, *[coin_inputs[k] for k, _ in CURRENCIES])
-                            st.session_state["success_message"] = "Currency updated!"
-                            st.rerun()
+        # --- LANGUAGES, FEATURES & TRAITS (DYNAMICALLY SIZED) ---
+        raw_languages = char_dict.get("languages") or ""
+        raw_features = (char_dict.get("features") or "").strip()
+        raw_traits = (char_dict.get("traits") or "").strip()
+        raw_ft = "\n\n".join(part for part in (raw_features, raw_traits) if part)
+
+        lang_html = format_languages_html(raw_languages)
+        ft_html = format_multiline_html(raw_ft, "No features or traits added yet.")
+
+        st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="lang-row">'
+            f'<span class="lang-heading">Languages</span>'
+            f'{lang_html}'
+            f'</div>'
+            f'<div class="section-heading">'
+            f'<span>Features & Traits</span>'
+            f'<span class="section-hint">Class · Subclass · Species · Background · Feats</span>'
+            f'</div>'
+            f'{ft_html}',
+            unsafe_allow_html=True,
+        )
+
+        with st.expander("Edit Languages, Features & Traits"):
+            with st.container(key=f"ft_edit_{selected_id}"):
+                with st.form(f"edit_ft_form_{selected_id}"):
+                    f_lang = st.text_input(
+                        "Languages (comma-separated)",
+                        value=raw_languages,
+                        placeholder="e.g., Common, Elvish, Druidic",
+                    )
+                    f_ft = st.text_area(
+                        "Features & Traits",
+                        value=raw_ft,
+                        height=calc_textarea_height(raw_ft, min_h=120, max_h=460, chars_per_line=90),
+                        placeholder="Class, subclass, species, background, feat abilities, darkvision, senses...",
+                    )
+                    if st.form_submit_button("Save Languages, Features & Traits", type="primary"):
+                        update_character_details(selected_id, f_lang, f_ft, "")
+                        st.session_state["success_message"] = "Languages, features & traits saved!"
+                        st.rerun()
+        st.button("Backstory & Notes", key=f"open_bs_{selected_id}", on_click=open_subpage, args=("Backstory & Notes",))
 
 # -------------------------
 # PAGE 2: SPELLBOOK (COMPACT ACTIVE CASTING)
@@ -3564,11 +3588,17 @@ elif page == "Spell Library":
             "Level", ["All"] + list(range(10)), horizontal=True, key="lib_level",
             format_func=lambda l: l if l == "All" else ("Cantrip" if l == 0 else f"Level {l}"),
         )
+        class_file = Path(__file__).parent / "class_spells.json"
+        class_lists = json.loads(class_file.read_text(encoding="utf-8")) if class_file.exists() else {}
+        cls = st.selectbox("Class", ["All classes"] + list(class_lists), key="lib_class")
+        allowed = {n.lower() for n in class_lists.get(cls, [])}
+
         shown = [
             s for s in all_spells
             if search.strip().lower() in s["name"].lower()
             and (school == "All schools" or s["school"] == school)
             and (level == "All" or s["level"] == level)
+            and (cls == "All classes" or s["name"].lower() in allowed)
         ]
 
         if not shown:
@@ -3581,7 +3611,7 @@ elif page == "Spell Library":
                   "Duration": s["duration"], "Components": s["components"].split(" (")[0]}
                  for s in shown],
                 hide_index=True, on_select="rerun", selection_mode="single-row",
-                key=f"lib_table_{level}_{school}_{search}",
+                key=f"lib_table_{level}_{school}_{search}_{cls}",
             )
             rows = event.selection.rows
             if rows and rows[0] < len(shown):
