@@ -2766,12 +2766,12 @@ if page == "Character Sheet":
 
         # --- LANGUAGES, FEATURES & TRAITS (DYNAMICALLY SIZED) ---
         raw_languages = char_dict.get("languages") or ""
-        raw_features = char_dict.get("features") or ""
-        raw_traits = char_dict.get("traits") or ""
+        raw_features = (char_dict.get("features") or "").strip()
+        raw_traits = (char_dict.get("traits") or "").strip()
+        raw_ft = "\n\n".join(part for part in (raw_features, raw_traits) if part)
 
         lang_html = format_languages_html(raw_languages)
-        features_html = format_multiline_html(raw_features, "No features added yet.")
-        traits_html = format_multiline_html(raw_traits, "No traits added yet.")
+        ft_html = format_multiline_html(raw_ft, "No features or traits added yet.")
 
         st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
         st.markdown(
@@ -2779,18 +2779,11 @@ if page == "Character Sheet":
             f'<span class="lang-heading">Languages</span>'
             f'{lang_html}'
             f'</div>'
-            f'<div class="ft-grid">'
-            f'<div class="ft-col">'
-            f'<div class="section-heading"><span>Features</span>'
-            f'<span class="section-hint">Class · Subclass · Feats</span></div>'
-            f'{features_html}'
+            f'<div class="section-heading">'
+            f'<span>Features & Traits</span>'
+            f'<span class="section-hint">Class · Subclass · Species · Background · Feats</span>'
             f'</div>'
-            f'<div class="ft-col">'
-            f'<div class="section-heading"><span>Traits</span>'
-            f'<span class="section-hint">Species · Background · Notes</span></div>'
-            f'{traits_html}'
-            f'</div>'
-            f'</div>',
+            f'{ft_html}',
             unsafe_allow_html=True,
         )
 
@@ -2802,26 +2795,16 @@ if page == "Character Sheet":
                         value=raw_languages,
                         placeholder="e.g., Common, Elvish, Druidic",
                     )
-                    f_col1, f_col2 = st.columns(2)
-                    with f_col1:
-                        f_feat = st.text_area(
-                            "Features",
-                            value=raw_features,
-                            height=calc_textarea_height(raw_features),
-                            placeholder="Class, subclass, background, and feat abilities...",
-                        )
-                    with f_col2:
-                        f_trait = st.text_area(
-                            "Traits",
-                            value=raw_traits,
-                            height=calc_textarea_height(raw_traits),
-                            placeholder="Species traits, darkvision, senses, personality notes...",
-                        )
+                    f_ft = st.text_area(
+                        "Features & Traits",
+                        value=raw_ft,
+                        height=calc_textarea_height(raw_ft, min_h=120, max_h=460, chars_per_line=90),
+                        placeholder="Class, subclass, species, background, feat abilities, darkvision, senses...",
+                    )
                     if st.form_submit_button("Save Languages, Features & Traits", type="primary"):
-                        update_character_details(selected_id, f_lang, f_feat, f_trait)
+                        update_character_details(selected_id, f_lang, f_ft, "")
                         st.session_state["success_message"] = "Languages, features & traits saved!"
                         st.rerun()
-
         # --- ATTACKS & SPELLCASTING + EQUIPMENT / CURRENCY ---
         st.markdown('<hr class="section-rule">', unsafe_allow_html=True)
         col_atk, col_eq = st.columns([1.05, 1.15])
